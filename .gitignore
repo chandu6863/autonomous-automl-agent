@@ -1,0 +1,38 @@
+# Python & environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets & environment
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# Runtime data, uploaded datasets, DBs, model binaries
+data/*
+!data/.gitkeep
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.skops
+*.pkl
+*.joblib
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
