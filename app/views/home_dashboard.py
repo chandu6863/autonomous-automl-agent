@@ -1,16 +1,15 @@
-"""Page 1: Home Dashboard — clear, welcoming overview for every team member and reviewer."""
+"""Overview dashboard — concise status, active dataset, and recent sessions."""
 
 from __future__ import annotations
 
 import streamlit as st
 
 from app.components import (
-    render_hero,
-    render_kpi_card,
-    render_pipeline_stepper,
-    source_badge_html,
+    render_metric_card,
+    render_page_header,
+    render_pipeline_bar,
 )
-from app.explainer import GLOSSARY_ITEMS, format_score, friendly_model, friendly_phase
+from app.explainer import format_score, friendly_model
 from app.ui_state import (
     get_active_session_data,
     get_memory,
@@ -20,162 +19,90 @@ from app.ui_state import (
 
 init_app_state()
 
-render_hero(
-    eyebrow="Final-Year B.Tech CSE Research Project",
-    title="Your Autonomous Machine Learning Agent",
-    subtitle=(
-        "Instead of manually guessing which ML model to try next, this AI Agent inspects your CSV table, "
-        "runs experiments automatically, checks every move through a safety rulebook, learns from the scores, "
-        "and explains every decision in plain English."
-    ),
+render_page_header(
+    "Overview",
+    "Autonomous tabular ML experimentation with deterministic safety validation and held-out test isolation.",
 )
 
-llm_ok, provider_label = get_provider_status_text()
+llm_ok, _ = get_provider_status_text()
 profile = st.session_state.get("dataset_profile")
-summary, experiments, _, _ = get_active_session_data()
+summary, _, _, _ = get_active_session_data()
 mem = get_memory()
-all_sessions = mem.list_sessions(limit=20)
+all_sessions = mem.list_sessions(limit=25)
 
-# Live KPI Strip
 c1, c2, c3, c4 = st.columns(4)
 with c1:
-    render_kpi_card(
-        "AI Brain Mode",
-        "Gemini Live" if llm_ok else "Backup Rules",
-        "Live Google Gemini API" if llm_ok else "Transparent fallback (no API key yet)",
+    render_metric_card(
+        "Reasoning Provider",
+        "Gemini" if llm_ok else "Fallback",
+        "Live API" if llm_ok else "Deterministic rule policy",
     )
 with c2:
-    render_kpi_card(
-        "Loaded Dataset",
-        profile.dataset_name[:18] if profile else "None yet",
-        f"{profile.n_rows:,} rows · {profile.n_features} features" if profile else "Start at Step 1 in sidebar",
+    render_metric_card(
+        "Dataset",
+        profile.dataset_name[:20] if profile else "None",
+        f"{profile.n_rows:,} × {profile.n_cols}" if profile else "Upload or load sample in Datasets",
     )
 with c3:
-    phase_title, _ = friendly_phase(summary.phase.value if summary else "IDLE")
-    render_kpi_card(
-        "Agent Status",
-        phase_title.split(".")[0] if summary and "." in phase_title else (phase_title if summary else "Ready"),
-        f"{summary.n_experiments_run} models tested" if summary else "Waiting for first run",
+    render_metric_card(
+        "Last Run",
+        summary.phase.value.title() if summary else "Idle",
+        f"{summary.n_experiments_run} experiments · {summary.n_model_fits_used} fits" if summary else "No runs yet",
     )
 with c4:
     if summary and summary.best_cv_score is not None:
-        val_txt = format_score(summary.best_cv_score, summary.task_type)
-        d_val = summary.validation_improvement
-        d_txt = (
-            f"{d_val * 100:+.2f}% vs starter"
-            if summary.task_type.value == "classification"
-            else f"{d_val:+.4f} vs starter"
-        )
-        render_kpi_card(
-            "Best Practice Score",
-            val_txt,
-            f"Winner: {friendly_model(summary.best_model_name)}",
+        d = summary.validation_improvement
+        d_txt = f"{d * 100:+.2f}% vs baseline" if summary.task_type.value == "classification" else f"{d:+.4f} vs baseline"
+        render_metric_card(
+            "Best CV Score",
+            format_score(summary.best_cv_score, summary.task_type),
+            friendly_model(summary.best_model_name),
             delta_text=d_txt,
-            delta_positive=d_val >= 0,
+            delta_positive=d >= 0,
         )
     else:
-        render_kpi_card("Best Practice Score", "—", "Run Step 2 to see score climb")
+        render_metric_card("Best CV Score", "—", "Start an experiment in Agent Run")
 
-# Visual pipeline status
-render_pipeline_stepper(summary.phase.value if summary else "IDLE")
+render_pipeline_bar(summary.phase.value if summary else "IDLE")
 
-# 4-Step Quick Start for team members
-st.markdown("### How to Use This Website in 4 Simple Steps")
-s1, s2, s3, s4 = st.columns(4)
-steps = [
-    (s1, "1", "Upload & Scan Data", "Go to <b>1. Upload & Scan Data</b> in the left menu. Upload a CSV or click a built-in sample (like Breast Cancer). We check its health instantly."),
-    (s2, "2", "Watch Agent Live", "Open <b>2. Watch Agent Live</b> and press <b>Start</b>. Watch the pipeline light up in real time as the agent thinks, checks safety rules, and trains models."),
-    (s3, "3", "Read Why It Decided", "Open <b>3. Why It Decided That</b> and <b>4. Compare All Tries</b> to see plain-English reasons for every kept or rejected model."),
-    (s4, "4", "See Winning Model", "Check <b>5. Winning Model</b> for the sealed Final Exam score on unseen data, plus downloadable reports and the trained model file."),
-]
-for col, num, title, desc in steps:
-    with col:
-        st.markdown(
-            f"""
-            <div class="step-card">
-              <div class="step-num">{num}</div>
-              <div class="step-title">{title}</div>
-              <div class="step-desc">{desc}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-st.write("")
-q1, q2, q3 = st.columns(3)
-with q1:
-    if st.button("📊  Go to Step 1: Upload & Scan Data", type="primary", width="stretch"):
+b1, b2, b3 = st.columns(3)
+with b1:
+    if st.button("Open Datasets", type="primary", use_container_width=True):
         st.switch_page("views/dataset_analysis.py")
-with q2:
-    if st.button("🤖  Go to Step 2: Watch Agent Live", width="stretch"):
+with b2:
+    if st.button("New Agent Run", use_container_width=True):
         st.switch_page("views/autonomous_agent.py")
-with q3:
-    if st.button("🔬  View Research Benchmarks", width="stretch"):
+with b3:
+    if st.button("View Benchmarks", use_container_width=True):
         st.switch_page("views/research_evaluation.py")
 
-if summary is not None:
-    st.write("")
-    st.markdown("### Latest Run Snapshot")
-    src_html = (
-        source_badge_html("llm_gemini")
-        if summary.n_llm_calls > 0
-        else source_badge_html("deterministic_fallback", "no Gemini key used")
-        if summary.n_fallback_calls > 0
-        else source_badge_html("system_baseline")
-    )
-    st.markdown(
-        f"""
-        <div class="story-card accepted">
-          <div class="story-head">
-            <div class="story-title">Session <code>{summary.session_id}</code> · {summary.dataset_name}</div>
-            {src_html}
-          </div>
-          <div class="story-grid">
-            <div class="story-sub"><div class="lbl">Winner So Far</div><b>{friendly_model(summary.best_model_name)}</b><br>Target column: <code>{summary.target_column}</code></div>
-            <div class="story-sub"><div class="lbl">Experiments & Fits</div><b>{summary.n_experiments_run}</b> experiments run<br><b>{summary.n_model_fits_used}</b> total model trainings</div>
-            <div class="story-sub"><div class="lbl">AI vs Backup Calls</div><b>{summary.n_llm_calls}</b> real Gemini calls<br><b>{summary.n_fallback_calls}</b> backup-rule calls</div>
-            <div class="story-sub"><div class="lbl">Why It Stopped</div>{summary.stop_reason or 'Still running'}</div>
-          </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
+st.write("")
+st.markdown("#### Saved Sessions")
 if all_sessions:
-    with st.expander(f"Switch Between Saved Runs ({len(all_sessions)} stored in local notebook)"):
-        rows = [
-            {
-                "Session": s.session_id,
-                "Dataset": s.dataset_name,
-                "Winner": friendly_model(s.best_model_name),
-                "Best CV": format_score(s.best_cv_score, s.task_type),
-                "Trainings": s.n_model_fits_used,
-                "Gemini Calls": s.n_llm_calls,
-                "Backup Calls": s.n_fallback_calls,
-                "Status": s.phase.value,
-            }
-            for s in all_sessions[:12]
-        ]
-        st.dataframe(rows, width="stretch", hide_index=True)
-        pick = st.selectbox("Select a run to load", options=[s.session_id for s in all_sessions])
-        if st.button("Load Selected Run"):
+    rows = [
+        {
+            "Session ID": s.session_id,
+            "Dataset": s.dataset_name,
+            "Task": s.task_type.value,
+            "Best Model": friendly_model(s.best_model_name),
+            "Best CV": format_score(s.best_cv_score, s.task_type),
+            "Fits": s.n_model_fits_used,
+            "LLM": s.n_llm_calls,
+            "Fallback": s.n_fallback_calls,
+            "Status": s.phase.value.title(),
+        }
+        for s in all_sessions
+    ]
+    st.dataframe(rows, width="stretch", hide_index=True)
+
+    sel_col, btn_col = st.columns([3, 1])
+    with sel_col:
+        pick = st.selectbox("Active session", options=[s.session_id for s in all_sessions], label_visibility="collapsed")
+    with btn_col:
+        if st.button("Load session", use_container_width=True):
             chosen = next(s for s in all_sessions if s.session_id == pick)
             st.session_state["active_session_id"] = chosen.session_id
             st.session_state["last_summary"] = chosen
-            st.success(f"Loaded run `{chosen.session_id}`.")
             st.rerun()
-
-st.write("")
-with st.expander("📖 Plain-English Glossary (Confused by any ML term? Click here!)", expanded=False):
-    g_cols = st.columns(2)
-    for i, (term, definition) in enumerate(GLOSSARY_ITEMS):
-        with g_cols[i % 2]:
-            st.markdown(
-                f"""
-                <div class="glossary-item" style="margin-bottom:10px;">
-                  <div class="glossary-term">{term}</div>
-                  <div class="glossary-def">{definition}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+else:
+    st.caption("No sessions recorded yet. Load a dataset and run the agent to populate history.")

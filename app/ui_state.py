@@ -8,20 +8,19 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-# Ensure src/ is importable when running `streamlit run app/Home.py`
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 for _p in (str(ROOT), str(SRC)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from automl_agent.auth import AuthStore
 from automl_agent.config import Settings, load_settings
 from automl_agent.memory import ExperimentMemory
 from automl_agent.reasoning import ReasoningEngine
 
 
 def init_app_state() -> None:
-    """Initialize persistent session_state keys once."""
     if "settings" not in st.session_state:
         settings: Settings = load_settings()
         settings.ensure_directories()
@@ -30,6 +29,12 @@ def init_app_state() -> None:
         st.session_state["memory"] = ExperimentMemory(
             st.session_state["settings"].sqlite_db_path
         )
+    if "auth_store" not in st.session_state:
+        st.session_state["auth_store"] = AuthStore(
+            st.session_state["settings"].sqlite_db_path
+        )
+    if "auth_user" not in st.session_state:
+        st.session_state["auth_user"] = None
     if "active_df" not in st.session_state:
         st.session_state["active_df"] = None
     if "dataset_name" not in st.session_state:
@@ -42,8 +47,6 @@ def init_app_state() -> None:
         st.session_state["active_session_id"] = None
     if "last_summary" not in st.session_state:
         st.session_state["last_summary"] = None
-    if "live_events" not in st.session_state:
-        st.session_state["live_events"] = []
     if "agent_controller" not in st.session_state:
         st.session_state["agent_controller"] = None
 
@@ -58,6 +61,11 @@ def get_memory() -> ExperimentMemory:
     return st.session_state["memory"]
 
 
+def get_auth_store() -> AuthStore:
+    init_app_state()
+    return st.session_state["auth_store"]
+
+
 def get_provider_status_text() -> tuple[bool, str]:
     settings = get_settings()
     engine = ReasoningEngine(settings=settings)
@@ -65,7 +73,6 @@ def get_provider_status_text() -> tuple[bool, str]:
 
 
 def get_active_session_data():
-    """Load (summary, experiments, decisions, observations) for the active or latest session."""
     mem = get_memory()
     summary = st.session_state.get("last_summary")
     session_id = st.session_state.get("active_session_id")

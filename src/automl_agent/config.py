@@ -37,7 +37,7 @@ class Settings(BaseModel):
     # Paths & security limits
     data_dir: Path = Field(default=PROJECT_ROOT / "data")
     sqlite_db_path: Path = Field(default=PROJECT_ROOT / "data" / "agent_memory.db")
-    max_upload_mb: float = Field(default=50.0, gt=0)
+    max_upload_mb: float = Field(default=500.0, gt=0)
 
     # Logging
     log_level: str = Field(default="INFO")
@@ -92,6 +92,6 @@ def load_settings() -> Settings:
         ),
         data_dir=data_dir,
         sqlite_db_path=sqlite_db_path,
-        max_upload_mb=float(os.getenv("MAX_UPLOAD_MB", "50")),
+        max_upload_mb=float(os.getenv("MAX_UPLOAD_MB", "500")),
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
     )

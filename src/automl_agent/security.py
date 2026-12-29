@@ -67,7 +67,7 @@ def compute_dataset_id(df: pd.DataFrame, target_column: str, dataset_name: str) 
 def validate_csv_upload(
     file_path_or_bytes: Path | bytes,
     filename: str,
-    max_upload_mb: float = 50.0,
+    max_upload_mb: float = 500.0,
 ) -> None:
     """Validate uploaded CSV extension, size, and non-empty content."""
     clean_name = Path(filename).name
