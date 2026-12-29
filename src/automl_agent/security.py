@@ -24,6 +24,11 @@ class TestSetIsolationError(RuntimeError):
     """Raised when any component attempts premature or repeated test-set access."""
 
 
+MAX_CLASSIFICATION_CLASSES = 100
+MAX_ONEHOT_CATEGORIES = 30
+
+
+
 # Patterns indicating attempted code execution or path traversal inside LLM payloads
 _FORBIDDEN_CODE_PATTERNS = [
     re.compile(r"\b(eval|exec|compile|__import__|globals|locals|getattr|setattr)\s*\(", re.I),
@@ -119,6 +124,23 @@ def validate_dataframe_loaded(df: pd.DataFrame, target_column: str) -> None:
         raise SecurityValidationError(
             f"Target column '{target_column}' must contain at least 2 distinct non-null values."
         )
+
+
+def suggest_target_columns(df: pd.DataFrame, max_items: int = 8) -> dict[str, list[str]]:
+    """Suggest likely classification and regression target columns for user guidance."""
+    cls_candidates: list[str] = []
+    reg_candidates: list[str] = []
+    for col in df.columns:
+        s = df[col].dropna()
+        n_uniq = int(s.nunique())
+        if 2 <= n_uniq <= 20:
+            cls_candidates.append(str(col))
+        elif pd.api.types.is_numeric_dtype(s) and n_uniq > 20 and n_uniq < len(s):
+            reg_candidates.append(str(col))
+    return {
+        "classification": cls_candidates[:max_items],
+        "regression": reg_candidates[:max_items],
+    }
 
 
 def sanitize_filename(name: str) -> str:

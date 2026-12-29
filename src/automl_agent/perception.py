@@ -16,6 +16,8 @@ from automl_agent.schemas import (
     TaskType,
 )
 from automl_agent.security import (
+    MAX_CLASSIFICATION_CLASSES,
+    SecurityValidationError,
     compute_dataset_id,
     validate_dataframe_loaded,
 )
@@ -283,7 +285,28 @@ class PerceptionEngine:
         target_mean = target_std = target_min = target_max = None
 
         if task_type == TaskType.CLASSIFICATION:
-            vc = y.dropna().astype(str).value_counts()
+            y_non_null = y.dropna()
+            n_unique_raw = int(y_non_null.nunique())
+            if n_unique_raw > MAX_CLASSIFICATION_CLASSES:
+                numeric_like = False
+                if (
+                    pd.api.types.is_object_dtype(y_non_null)
+                    or pd.api.types.is_string_dtype(y_non_null)
+                ):
+                    parsed = pd.to_numeric(y_non_null.head(500), errors="coerce")
+                    numeric_like = float(parsed.notna().mean()) >= 0.90
+                hint = (
+                    " This column looks numeric stored as text; convert it to a number for regression or pick a categorical label column."
+                    if numeric_like
+                    else " This looks like an ID, timestamp, free-text, or continuous column. Choose a category/label column (2–100 unique values) or switch Task to regression if numeric."
+                )
+                raise SecurityValidationError(
+                    f"Target column '{target_column}' has {n_unique_raw:,} unique values across "
+                    f"{len(y_non_null):,} rows, exceeding the classification limit of "
+                    f"{MAX_CLASSIFICATION_CLASSES} classes (prevents multi-GB memory allocation)."
+                    + hint
+                )
+            vc = y_non_null.astype(str).value_counts()
             n_classes = int(len(vc))
             class_distribution = {str(k): int(v) for k, v in vc.items()}
             total_valid = max(int(vc.sum()), 1)
@@ -294,7 +317,12 @@ class PerceptionEngine:
                 imbalance_ratio = float(vc.max() / vc.min())
                 is_imbalanced = imbalance_ratio >= self.imbalance_threshold_ratio
         else:
-            y_clean = y.dropna().astype(float)
+            try:
+                y_clean = y.dropna().astype(float)
+            except (ValueError, TypeError) as exc:
+                raise SecurityValidationError(
+                    f"Target column '{target_column}' cannot be used for regression because it contains non-numeric text values."
+                ) from exc
             if not y_clean.empty:
                 target_mean = float(y_clean.mean())
                 target_std = float(y_clean.std(ddof=1)) if len(y_clean) > 1 else 0.0

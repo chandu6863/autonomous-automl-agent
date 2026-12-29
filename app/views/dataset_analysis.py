@@ -15,7 +15,11 @@ from app.components import (
 from app.ui_state import get_memory, get_settings, init_app_state
 from automl_agent.perception import PerceptionEngine
 from automl_agent.schemas import TaskType
-from automl_agent.security import SecurityValidationError, validate_csv_upload
+from automl_agent.security import (
+    SecurityValidationError,
+    suggest_target_columns,
+    validate_csv_upload,
+)
 
 init_app_state()
 settings = get_settings()
@@ -102,9 +106,15 @@ if df is None:
 
 st.write("")
 with st.container(border=True):
+    suggestions = suggest_target_columns(df)
     col_t1, col_t2, col_t3, col_t4 = st.columns([2, 1.2, 1.2, 1])
     default_target = st.session_state.get("target_column")
-    default_idx = list(df.columns).index(default_target) if default_target in df.columns else len(df.columns) - 1
+    if default_target in df.columns:
+        default_idx = list(df.columns).index(default_target)
+    elif suggestions["classification"]:
+        default_idx = list(df.columns).index(suggestions["classification"][-1])
+    else:
+        default_idx = len(df.columns) - 1
     target_col = col_t1.selectbox("Target column", options=list(df.columns), index=default_idx)
     override_label = col_t2.selectbox("Task", options=["Auto", "classification", "regression"])
     metric_choice = col_t3.selectbox("Primary metric", options=["Auto", "f1_macro", "f1_weighted", "r2", "neg_rmse"])
@@ -123,7 +133,21 @@ if profile_btn:
         st.session_state["target_column"] = target_col
         st.session_state["dataset_profile"] = prof
         get_memory().save_dataset_profile(prof)
+    except SecurityValidationError as exc:
+        st.session_state["dataset_profile"] = None
+        st.error(str(exc))
+        if suggestions["classification"]:
+            st.info(
+                "Suggested classification target columns (2–20 unique values): "
+                + ", ".join(f"`{c}`" for c in suggestions["classification"])
+            )
+        if suggestions["regression"]:
+            st.info(
+                "Suggested regression target columns (numeric): "
+                + ", ".join(f"`{c}`" for c in suggestions["regression"])
+            )
     except Exception as exc:
+        st.session_state["dataset_profile"] = None
         st.error(f"Profiling failed: {exc}")
 
 profile = st.session_state.get("dataset_profile")

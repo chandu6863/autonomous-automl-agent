@@ -28,6 +28,7 @@ from app.explainer import (
 from app.ui_state import get_memory, get_provider_status_text, get_settings, init_app_state
 from automl_agent.controller import AgentController
 from automl_agent.schemas import ExperimentBudget, ExperimentResult
+from automl_agent.security import SecurityValidationError
 
 init_app_state()
 settings = get_settings()
@@ -211,16 +212,30 @@ if start_clicked:
         max_wall_clock_seconds=settings.default_max_wall_clock_seconds,
         min_improvement_delta=settings.default_min_improvement_delta,
     )
-    summary = controller.run(
-        df=df,
-        target_column=target_col,
-        dataset_name=st.session_state.get("dataset_name") or "uploaded_dataset",
-        budget=budget,
-        task_override=profile.task_type if profile else None,
-        primary_metric=profile.primary_metric if profile else None,
-        n_splits=int(cv_folds),
-        step_callback=on_step,
-    )
+    try:
+        summary = controller.run(
+            df=df,
+            target_column=target_col,
+            dataset_name=st.session_state.get("dataset_name") or "uploaded_dataset",
+            budget=budget,
+            task_override=profile.task_type if profile else None,
+            primary_metric=profile.primary_metric if profile else None,
+            n_splits=int(cv_folds),
+            step_callback=on_step,
+        )
+    except SecurityValidationError as exc:
+        st.session_state["agent_controller"] = None
+        st.error(str(exc))
+        st.info("Open **Datasets** to pick a valid target column (2–100 unique classes for classification, or a numeric column for regression).")
+        st.stop()
+    except MemoryError:
+        st.session_state["agent_controller"] = None
+        st.error("Insufficient RAM to fit the model on this dataset. Reduce dataset size or drop very high-cardinality columns.")
+        st.stop()
+    except ValueError as exc:
+        st.session_state["agent_controller"] = None
+        st.error(f"Run failed: {exc}")
+        st.stop()
     st.session_state["active_session_id"] = summary.session_id
     st.session_state["last_summary"] = summary
     st.session_state["agent_controller"] = None

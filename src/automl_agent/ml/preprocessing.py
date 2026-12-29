@@ -14,6 +14,7 @@ from sklearn.preprocessing import (
 )
 
 from automl_agent.schemas import PreprocessingStrategy
+from automl_agent.security import MAX_ONEHOT_CATEGORIES
 
 
 def _make_scaler(strategy: PreprocessingStrategy):
@@ -46,7 +47,11 @@ def build_preprocessor(
             ("imputer", SimpleImputer(strategy="most_frequent")),
             (
                 "encoder",
-                OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+                OneHotEncoder(
+                    handle_unknown="ignore",
+                    max_categories=MAX_ONEHOT_CATEGORIES,
+                    sparse_output=False,
+                ),
             ),
         ]
         transformers.append(("cat", Pipeline(cat_steps), categorical_features))

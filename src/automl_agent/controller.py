@@ -132,13 +132,30 @@ class AgentController:
             profile.is_imbalanced,
         )
 
+        # Exclude constant and ID-like columns from modeling to prevent OOM / memorization
+        excluded_cols = set(profile.constant_features) | {
+            f.name for f in profile.features if f.is_id_like
+        }
+        model_num = [c for c in profile.numerical_features if c not in excluded_cols]
+        model_cat = [c for c in profile.categorical_features if c not in excluded_cols]
+        if not model_num and not model_cat:
+            model_num = list(profile.numerical_features)
+            model_cat = list(profile.categorical_features)
+        elif excluded_cols:
+            logger.info(
+                "Session %s | Excluded %d constant/ID-like columns from modeling: %s",
+                state.session_id,
+                len(excluded_cols),
+                sorted(excluded_cols)[:10],
+            )
+
         # Prepare strictly isolated train/val vs locked final test split
         prepared = prepare_dataset_splits(
             df=df,
             target_column=target_column,
             task_type=profile.task_type,
-            numerical_features=profile.numerical_features,
-            categorical_features=profile.categorical_features,
+            numerical_features=model_num,
+            categorical_features=model_cat,
             primary_metric_name=profile.primary_metric,
             test_size=effective_test_size,
             n_splits=effective_splits,

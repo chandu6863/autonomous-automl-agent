@@ -26,7 +26,11 @@ from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
 from sklearn.preprocessing import LabelEncoder
 
 from automl_agent.schemas import FinalTestEvaluation, TaskType
-from automl_agent.security import TestSetIsolationError
+from automl_agent.security import (
+    MAX_CLASSIFICATION_CLASSES,
+    SecurityValidationError,
+    TestSetIsolationError,
+)
 
 
 class TestSetVault:
@@ -171,13 +175,25 @@ def prepare_dataset_splits(
 
     label_encoder: LabelEncoder | None = None
     if task_type == TaskType.CLASSIFICATION:
+        n_unique_target = int(y_raw.astype(str).nunique())
+        if n_unique_target > MAX_CLASSIFICATION_CLASSES:
+            raise SecurityValidationError(
+                f"Target column '{target_column}' has {n_unique_target:,} unique classes, "
+                f"exceeding the safe classification limit ({MAX_CLASSIFICATION_CLASSES}). "
+                "Select a label column with fewer unique classes or choose regression for numeric targets."
+            )
         label_encoder = LabelEncoder()
         y_encoded = label_encoder.fit_transform(y_raw.astype(str))
         # Check if stratification is feasible (every class >= 2 samples)
         _, counts = np.unique(y_encoded, return_counts=True)
         stratify_arg = y_encoded if int(counts.min()) >= 2 else None
     else:
-        y_encoded = y_raw.astype(float).to_numpy()
+        try:
+            y_encoded = y_raw.astype(float).to_numpy()
+        except (ValueError, TypeError) as exc:
+            raise SecurityValidationError(
+                f"Target column '{target_column}' contains non-numeric values and cannot be used for regression."
+            ) from exc
         stratify_arg = None
 
     X_tv, X_test, y_tv, y_test = train_test_split(
