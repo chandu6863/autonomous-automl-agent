@@ -65,9 +65,10 @@ def compute_dataset_id(df: pd.DataFrame, target_column: str, dataset_name: str) 
 
 
 def validate_csv_upload(
-    file_path_or_bytes: Path | bytes,
+    file_path_or_bytes: Path | bytes | None,
     filename: str,
     max_upload_mb: float = 500.0,
+    size_bytes: int | None = None,
 ) -> None:
     """Validate uploaded CSV extension, size, and non-empty content."""
     clean_name = Path(filename).name
@@ -78,21 +79,25 @@ def validate_csv_upload(
     if ".." in filename or "/" in filename.replace("\\", "/") and filename.startswith(".."):
         raise SecurityValidationError("Invalid filename path traversal detected.")
 
-    if isinstance(file_path_or_bytes, (bytes, bytearray)):
-        size_bytes = len(file_path_or_bytes)
-    else:
+    if size_bytes is not None:
+        actual_size = int(size_bytes)
+    elif isinstance(file_path_or_bytes, (bytes, bytearray)):
+        actual_size = len(file_path_or_bytes)
+    elif file_path_or_bytes is not None:
         path = Path(file_path_or_bytes)
         if not path.exists() or not path.is_file():
             raise SecurityValidationError(f"CSV file not found: {clean_name}")
-        size_bytes = path.stat().st_size
+        actual_size = path.stat().st_size
+    else:
+        raise SecurityValidationError("No CSV file content provided.")
 
-    if size_bytes == 0:
+    if actual_size == 0:
         raise SecurityValidationError("Uploaded CSV file is empty.")
 
     max_bytes = int(max_upload_mb * 1024 * 1024)
-    if size_bytes > max_bytes:
+    if actual_size > max_bytes:
         raise SecurityValidationError(
-            f"File size ({size_bytes / (1024*1024):.2f} MB) exceeds limit ({max_upload_mb} MB)."
+            f"File size ({actual_size / (1024*1024):.2f} MB) exceeds limit ({max_upload_mb} MB)."
         )
 
 

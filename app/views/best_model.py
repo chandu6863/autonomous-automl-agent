@@ -1,14 +1,19 @@
-"""Model — winning configuration, single untouched test evaluation, and skops artifact export."""
+"""Model — visual diagnostic scorecard, untouched test evaluation, and skops artifact export."""
 
 from __future__ import annotations
 
 import html
 from pathlib import Path
 
+import plotly.graph_objects as go
 import streamlit as st
 
 from app.components import (
+    build_classification_metrics_chart,
     build_confusion_matrix_chart,
+    build_per_class_metrics_chart,
+    build_single_fold_chart,
+    build_test_vs_cv_chart,
     render_metric_card,
     render_page_header,
     source_tag_html,
@@ -69,27 +74,49 @@ with k4:
     render_metric_card("Training Time", f"{best.execution_time_seconds:.2f}s", f"{best.n_model_fits} fits")
 
 st.write("")
-col_l, col_r = st.columns([1.2, 1])
+c_top1, c_top2 = st.columns(2)
+with c_top1:
+    st.plotly_chart(
+        build_test_vs_cv_chart(
+            baseline_cv=summary.baseline_cv_score,
+            best_cv=best.cv_score,
+            test_score=ft.primary_metric_score if ft else None,
+            task_type_value=summary.task_type.value,
+        ),
+        width="stretch",
+    )
+with c_top2:
+    if best.fold_scores:
+        st.plotly_chart(build_single_fold_chart(best), width="stretch")
 
-with col_l:
-    if ft is not None and ft.accuracy is not None and ft.confusion_matrix and ft.class_labels:
+if ft is not None and ft.accuracy is not None and ft.confusion_matrix and ft.class_labels:
+    c_m1, c_m2 = st.columns(2)
+    with c_m1:
         st.plotly_chart(build_confusion_matrix_chart(ft.confusion_matrix, ft.class_labels), width="stretch")
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Precision", f"{(ft.precision or 0) * 100:.2f}%")
-        m2.metric("Recall", f"{(ft.recall or 0) * 100:.2f}%")
-        m3.metric("Weighted F1", f"{(ft.f1_weighted or 0) * 100:.2f}%")
-    elif ft is not None and ft.rmse is not None:
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("MAE", f"{ft.mae:.4f}")
-        m2.metric("MSE", f"{ft.mse:.4f}")
-        m3.metric("RMSE", f"{ft.rmse:.4f}")
-        m4.metric("R²", f"{ft.r2:.4f}")
+    with c_m2:
+        st.plotly_chart(build_classification_metrics_chart(ft), width="stretch")
 
-with col_r:
+    st.plotly_chart(build_per_class_metrics_chart(ft.confusion_matrix, ft.class_labels), width="stretch")
+elif ft is not None and ft.rmse is not None:
+    fig_reg = go.Figure(
+        go.Bar(
+            x=["MAE", "RMSE", "R²"],
+            y=[ft.mae or 0.0, ft.rmse or 0.0, ft.r2 or 0.0],
+            marker_color=["#0284c7", "#334155", "#0f766e"],
+            text=[f"{ft.mae:.4f}", f"{ft.rmse:.4f}", f"{ft.r2:.4f}"],
+            textposition="outside",
+        )
+    )
+    fig_reg.update_layout(title="Regression Test Metrics", template="plotly_white", height=320, paper_bgcolor="rgba(0,0,0,0)")
+    st.plotly_chart(fig_reg, width="stretch")
+
+col_l, col_r = st.columns([1.2, 1])
+with col_l:
     with st.container(border=True):
         st.markdown("**Hyperparameters**")
         st.json(best.hyperparameters)
 
+with col_r:
     with st.container(border=True):
         st.markdown("**Model Artifact (`skops`)**")
         st.caption("Serialized with allow-listed type verification instead of raw pickle.")

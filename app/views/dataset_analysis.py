@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import io
-
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -30,20 +28,33 @@ render_page_header(
 t_upload, t_sample = st.tabs(["Upload CSV", "Sample datasets"])
 
 with t_upload:
+    server_limit = st.config.get_option("server.maxUploadSize")
+    effective_limit = min(float(settings.max_upload_mb), float(server_limit)) if server_limit else float(settings.max_upload_mb)
+    if settings.max_upload_mb < 500:
+        render_note(
+            f"Your local <code>.env</code> currently overrides <code>MAX_UPLOAD_MB={int(settings.max_upload_mb)}</code>. "
+            "Update it to <code>MAX_UPLOAD_MB=500</code> and restart Streamlit to enable 500 MB uploads.",
+            warning=True,
+        )
     uploaded = st.file_uploader(
-        f"CSV file (max {int(settings.max_upload_mb)} MB)",
+        f"CSV file (max {int(effective_limit)} MB)",
         type=["csv"],
-        help=f"Maximum upload size is configured to {int(settings.max_upload_mb)} MB in server settings.",
+        help=f"Configured limit: app={int(settings.max_upload_mb)} MB, Streamlit server={server_limit} MB.",
     )
     if uploaded is not None:
-        raw_bytes = uploaded.getvalue()
         try:
-            validate_csv_upload(raw_bytes, uploaded.name, max_upload_mb=settings.max_upload_mb)
-            df_u = pd.read_csv(io.BytesIO(raw_bytes))
+            validate_csv_upload(
+                None,
+                uploaded.name,
+                max_upload_mb=settings.max_upload_mb,
+                size_bytes=uploaded.size,
+            )
+            uploaded.seek(0)
+            df_u = pd.read_csv(uploaded)
             st.session_state["active_df"] = df_u
             st.session_state["dataset_name"] = uploaded.name.rsplit(".", 1)[0]
             st.session_state["dataset_profile"] = None
-            size_mb = len(raw_bytes) / (1024 * 1024)
+            size_mb = uploaded.size / (1024 * 1024)
             st.success(f"Loaded {uploaded.name} ({size_mb:.2f} MB · {df_u.shape[0]:,} rows × {df_u.shape[1]} columns).")
         except SecurityValidationError as exc:
             st.error(str(exc))
