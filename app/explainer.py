@@ -57,6 +57,10 @@ MODEL_INFO: dict[str, tuple[str, str]] = {
         "Random Forest",
         "Combines many decision trees voting together — usually accurate and robust.",
     ),
+    "hist_gradient_boosting": (
+        "Hist Gradient Boosting",
+        "Fast histogram-based gradient boosting; strong accuracy on large tabular data.",
+    ),
     "linear_regression": (
         "Linear Regression",
         "Fits a straight-line relationship to predict a continuous number.",
@@ -76,6 +80,10 @@ MODEL_INFO: dict[str, tuple[str, str]] = {
     "random_forest_regressor": (
         "Random Forest Regressor",
         "Averages many decision trees to predict continuous numbers accurately.",
+    ),
+    "hist_gradient_boosting_regressor": (
+        "Hist Gradient Boosting Regressor",
+        "Fast histogram-based boosting for continuous numeric targets.",
     ),
 }
 

@@ -196,6 +196,12 @@ class SafetyValidator:
                 if compat
                 else f"Model '{plan.model_name}' ({model_spec.task_type.value}) incompatible with task '{profile.task_type.value}'.",
             )
+            if plan.model_name == "knn" and profile.n_rows > 25_000:
+                record(
+                    "large_dataset_knn_guard",
+                    False,
+                    f"KNN is disabled for datasets above 25,000 rows (got {profile.n_rows:,}) to prevent O(n^2) stalls.",
+                )
 
         # 6. Action-specific constraints
         if plan.action == ActionType.HANDLE_IMBALANCE:

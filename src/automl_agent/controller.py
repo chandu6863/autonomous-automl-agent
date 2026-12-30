@@ -415,6 +415,47 @@ class AgentController:
         state.transition(AgentPhase.FINAL_EVALUATION)
         self._emit(step_callback, "phase", {"phase": AgentPhase.FINAL_EVALUATION.value})
         if state.best_experiment is not None and state.best_fitted_model is not None:
+            # If CV exploration used a stratified subsample, refit the winning model once on ALL train+val rows
+            if (
+                prepared.is_subsampled_for_cv
+                and prepared.X_full_train_val is not None
+                and prepared.y_full_train_val is not None
+            ):
+                from automl_agent.ml.baseline import _random_oversample_fold
+                from automl_agent.ml.models import build_estimator
+                from automl_agent.ml.preprocessing import build_full_pipeline
+                from automl_agent.schemas import ImbalanceStrategy
+
+                X_refit = prepared.X_full_train_val
+                y_refit = prepared.y_full_train_val
+                if (
+                    prepared.task_type == TaskType.CLASSIFICATION
+                    and state.best_experiment.imbalance_strategy == ImbalanceStrategy.RANDOM_OVERSAMPLE
+                ):
+                    X_refit, y_refit = _random_oversample_fold(X_refit, y_refit, seed=self.random_seed)
+
+                full_est = build_estimator(
+                    model_name=state.best_experiment.model_name,
+                    params=state.best_experiment.hyperparameters,
+                    imbalance_strategy=state.best_experiment.imbalance_strategy,
+                    random_seed=self.random_seed,
+                )
+                refitted = build_full_pipeline(
+                    estimator=full_est,
+                    numerical_features=prepared.numerical_features,
+                    categorical_features=prepared.categorical_features,
+                    strategy=state.best_experiment.preprocessing_strategy,
+                )
+                refitted.fit(X_refit, y_refit)
+                state.best_fitted_model = refitted
+                state.n_model_fits_used += 1
+                logger.info(
+                    "Session %s | Refit winning model %s on full train+val (%d rows)",
+                    state.session_id,
+                    state.best_experiment.model_name,
+                    len(X_refit),
+                )
+
             prepared.vault.unlock_for_final_evaluation()
             final_eval = self.registry.call(
                 "evaluate_final_model",

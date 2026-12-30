@@ -6,12 +6,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import optuna
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.ensemble import (
+    HistGradientBoostingClassifier,
+    HistGradientBoostingRegressor,
+    RandomForestClassifier,
+    RandomForestRegressor,
+)
 from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression, Ridge
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from automl_agent.schemas import ImbalanceStrategy, TaskType
+
+LARGE_DATASET_KNN_ROW_LIMIT = 25_000
 
 
 @dataclass(frozen=True)
@@ -89,13 +96,13 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         supports_class_weight=True,
         default_params={
             "n_estimators": 100,
-            "max_depth": None,
-            "min_samples_split": 2,
-            "min_samples_leaf": 1,
+            "max_depth": 12,
+            "min_samples_split": 4,
+            "min_samples_leaf": 2,
         },
         simplified_params={
             "n_estimators": 80,
-            "max_depth": 5,
+            "max_depth": 6,
             "min_samples_split": 10,
             "min_samples_leaf": 4,
         },
@@ -110,6 +117,35 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
             ),
         },
         relative_cost=3,
+    ),
+    "hist_gradient_boosting": ModelSpec(
+        name="hist_gradient_boosting",
+        display_name="Hist Gradient Boosting",
+        task_type=TaskType.CLASSIFICATION,
+        supports_class_weight=True,
+        default_params={
+            "learning_rate": 0.08,
+            "max_iter": 150,
+            "max_depth": 8,
+            "min_samples_leaf": 20,
+            "l2_regularization": 0.1,
+        },
+        simplified_params={
+            "learning_rate": 0.05,
+            "max_iter": 100,
+            "max_depth": 4,
+            "min_samples_leaf": 40,
+            "l2_regularization": 1.0,
+        },
+        param_specs={
+            "learning_rate": ParamSpec("float", min_value=0.005, max_value=0.5),
+            "max_iter": ParamSpec("int", min_value=30, max_value=500),
+            "max_depth": ParamSpec("int", min_value=2, max_value=20, allow_none=True),
+            "min_samples_leaf": ParamSpec("int", min_value=5, max_value=100),
+            "l2_regularization": ParamSpec("float", min_value=0.0, max_value=50.0),
+            "class_weight": ParamSpec("str", choices=("balanced",), allow_none=True),
+        },
+        relative_cost=2,
     ),
     # ---------------- Regression ----------------
     "linear_regression": ModelSpec(
@@ -168,13 +204,13 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         supports_class_weight=False,
         default_params={
             "n_estimators": 100,
-            "max_depth": None,
-            "min_samples_split": 2,
-            "min_samples_leaf": 1,
+            "max_depth": 12,
+            "min_samples_split": 4,
+            "min_samples_leaf": 2,
         },
         simplified_params={
             "n_estimators": 80,
-            "max_depth": 5,
+            "max_depth": 6,
             "min_samples_split": 10,
             "min_samples_leaf": 4,
         },
@@ -187,13 +223,44 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         },
         relative_cost=3,
     ),
+    "hist_gradient_boosting_regressor": ModelSpec(
+        name="hist_gradient_boosting_regressor",
+        display_name="Hist Gradient Boosting Regressor",
+        task_type=TaskType.REGRESSION,
+        supports_class_weight=False,
+        default_params={
+            "learning_rate": 0.08,
+            "max_iter": 150,
+            "max_depth": 8,
+            "min_samples_leaf": 20,
+            "l2_regularization": 0.1,
+        },
+        simplified_params={
+            "learning_rate": 0.05,
+            "max_iter": 100,
+            "max_depth": 4,
+            "min_samples_leaf": 40,
+            "l2_regularization": 1.0,
+        },
+        param_specs={
+            "learning_rate": ParamSpec("float", min_value=0.005, max_value=0.5),
+            "max_iter": ParamSpec("int", min_value=30, max_value=500),
+            "max_depth": ParamSpec("int", min_value=2, max_value=20, allow_none=True),
+            "min_samples_leaf": ParamSpec("int", min_value=5, max_value=100),
+            "l2_regularization": ParamSpec("float", min_value=0.0, max_value=50.0),
+        },
+        relative_cost=2,
+    ),
 }
 
 
-def get_allowed_models(task_type: TaskType) -> list[str]:
-    return [
+def get_allowed_models(task_type: TaskType, n_rows: int | None = None) -> list[str]:
+    models = [
         name for name, spec in MODEL_REGISTRY.items() if spec.task_type == task_type
     ]
+    if n_rows is not None and n_rows > LARGE_DATASET_KNN_ROW_LIMIT:
+        models = [m for m in models if m != "knn"]
+    return models
 
 
 def get_baseline_model_name(task_type: TaskType) -> str:
@@ -232,7 +299,9 @@ def build_estimator(
     if model_name == "decision_tree":
         return DecisionTreeClassifier(random_state=random_seed, **merged)
     if model_name == "random_forest":
-        return RandomForestClassifier(random_state=random_seed, n_jobs=1, **merged)
+        return RandomForestClassifier(random_state=random_seed, n_jobs=-1, **merged)
+    if model_name == "hist_gradient_boosting":
+        return HistGradientBoostingClassifier(random_state=random_seed, **merged)
     if model_name == "linear_regression":
         return LinearRegression(**merged)
     if model_name == "ridge":
@@ -242,7 +311,9 @@ def build_estimator(
     if model_name == "decision_tree_regressor":
         return DecisionTreeRegressor(random_state=random_seed, **merged)
     if model_name == "random_forest_regressor":
-        return RandomForestRegressor(random_state=random_seed, n_jobs=1, **merged)
+        return RandomForestRegressor(random_state=random_seed, n_jobs=-1, **merged)
+    if model_name == "hist_gradient_boosting_regressor":
+        return HistGradientBoostingRegressor(random_state=random_seed, **merged)
 
     raise ValueError(f"Unhandled model '{model_name}'.")
 
@@ -269,18 +340,26 @@ def suggest_optuna_params(
         }
     if model_name == "decision_tree":
         return {
-            "max_depth": trial.suggest_int("dt_max_depth", 2, 20),
+            "max_depth": trial.suggest_int("dt_max_depth", 2, 16),
             "min_samples_split": trial.suggest_int("dt_min_samples_split", 2, 25),
             "min_samples_leaf": trial.suggest_int("dt_min_samples_leaf", 1, 15),
             "criterion": trial.suggest_categorical("dt_criterion", ["gini", "entropy"]),
         }
     if model_name == "random_forest":
         return {
-            "n_estimators": trial.suggest_int("rf_n_estimators", 30, 180, step=10),
-            "max_depth": trial.suggest_int("rf_max_depth", 3, 20),
+            "n_estimators": trial.suggest_int("rf_n_estimators", 50, 180, step=10),
+            "max_depth": trial.suggest_int("rf_max_depth", 4, 16),
             "min_samples_split": trial.suggest_int("rf_min_samples_split", 2, 20),
             "min_samples_leaf": trial.suggest_int("rf_min_samples_leaf", 1, 10),
             "max_features": trial.suggest_categorical("rf_max_features", ["sqrt", "log2"]),
+        }
+    if model_name == "hist_gradient_boosting":
+        return {
+            "learning_rate": trial.suggest_float("hgb_lr", 0.02, 0.25, log=True),
+            "max_iter": trial.suggest_int("hgb_max_iter", 80, 260, step=20),
+            "max_depth": trial.suggest_int("hgb_max_depth", 3, 12),
+            "min_samples_leaf": trial.suggest_int("hgb_min_leaf", 10, 50),
+            "l2_regularization": trial.suggest_float("hgb_l2", 1e-3, 5.0, log=True),
         }
     if model_name == "linear_regression":
         return {}
@@ -293,16 +372,24 @@ def suggest_optuna_params(
         }
     if model_name == "decision_tree_regressor":
         return {
-            "max_depth": trial.suggest_int("dtr_max_depth", 2, 20),
+            "max_depth": trial.suggest_int("dtr_max_depth", 2, 16),
             "min_samples_split": trial.suggest_int("dtr_min_samples_split", 2, 25),
             "min_samples_leaf": trial.suggest_int("dtr_min_samples_leaf", 1, 15),
         }
     if model_name == "random_forest_regressor":
         return {
-            "n_estimators": trial.suggest_int("rfr_n_estimators", 30, 180, step=10),
-            "max_depth": trial.suggest_int("rfr_max_depth", 3, 20),
+            "n_estimators": trial.suggest_int("rfr_n_estimators", 50, 180, step=10),
+            "max_depth": trial.suggest_int("rfr_max_depth", 4, 16),
             "min_samples_split": trial.suggest_int("rfr_min_samples_split", 2, 20),
             "min_samples_leaf": trial.suggest_int("rfr_min_samples_leaf", 1, 10),
             "max_features": trial.suggest_categorical("rfr_max_features", ["sqrt", "log2"]),
+        }
+    if model_name == "hist_gradient_boosting_regressor":
+        return {
+            "learning_rate": trial.suggest_float("hgbr_lr", 0.02, 0.25, log=True),
+            "max_iter": trial.suggest_int("hgbr_max_iter", 80, 260, step=20),
+            "max_depth": trial.suggest_int("hgbr_max_depth", 3, 12),
+            "min_samples_leaf": trial.suggest_int("hgbr_min_leaf", 10, 50),
+            "l2_regularization": trial.suggest_float("hgbr_l2", 1e-3, 5.0, log=True),
         }
     raise ValueError(f"Unsupported model for Optuna tuning: {model_name}")

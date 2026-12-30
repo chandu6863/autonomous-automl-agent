@@ -22,7 +22,7 @@ class ObservationEngine:
 
     def __init__(
         self,
-        min_improvement_delta: float = 0.002,
+        min_improvement_delta: float = 0.0005,
         overfit_gap_threshold: float = 0.08,
         high_variance_std_threshold: float = 0.05,
         underfit_classification_threshold: float = 0.70,

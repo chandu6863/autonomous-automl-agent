@@ -23,7 +23,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-from app.components import get_logo_data_uri  # noqa: E402
+from app.components import get_gemini_logo_data_uri, get_logo_data_uri  # noqa: E402
 from app.theme import inject_theme  # noqa: E402
 from app.ui_state import (  # noqa: E402
     get_auth_store,
@@ -42,6 +42,7 @@ if auth_user is None:
 
 llm_ok, provider_label = get_provider_status_text()
 logo_uri = get_logo_data_uri()
+gemini_uri = get_gemini_logo_data_uri()
 logo_img = f'<img src="{logo_uri}" alt="AutoML Agent" />' if logo_uri else ""
 
 with st.sidebar:
@@ -57,12 +58,24 @@ with st.sidebar:
         """,
         unsafe_allow_html=True,
     )
-    dot_cls = "on" if llm_ok else "fb"
-    status_txt = f"Gemini · {provider_label.split('(')[-1].rstrip(')')}" if llm_ok else "Fallback mode (no API key)"
-    st.markdown(
-        f'<div class="sb-status"><span class="sb-dot {dot_cls}"></span><span>{html.escape(status_txt)}</span></div>',
-        unsafe_allow_html=True,
-    )
+    if llm_ok:
+        g_img = (
+            f'<img src="{gemini_uri}" alt="Gemini" style="width:18px;height:18px;display:block;" />'
+            if gemini_uri
+            else "✦"
+        )
+        st.markdown(
+            f'<div class="sb-status" title="{html.escape(provider_label)}" style="justify-content:space-between;">'
+            f'<span style="display:inline-flex;align-items:center;gap:7px;">'
+            f'<span class="sb-dot on"></span>{g_img}</span>'
+            f'<span style="font-size:0.74rem;color:#64748b;">Connected</span></div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            '<div class="sb-status"><span class="sb-dot fb"></span><span>Fallback mode (no API key)</span></div>',
+            unsafe_allow_html=True,
+        )
     st.markdown(
         f"""
         <div class="sb-user">

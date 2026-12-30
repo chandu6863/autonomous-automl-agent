@@ -119,3 +119,98 @@ def test_suggest_target_columns_prefers_valid_labels() -> None:
     )
     suggestions = suggest_target_columns(df)
     assert suggestions["classification"] == ["churn"]
+
+
+def test_validator_blocks_knn_on_large_dataset() -> None:
+    from automl_agent.planner import PlanningEngine
+    from automl_agent.schemas import (
+        ActionType,
+        DecisionSource,
+        ExperimentBudget,
+        LLMDecisionResponse,
+        ReasoningResult,
+    )
+    from automl_agent.validator import SafetyValidator
+
+    df = pd.DataFrame({"a": [0.0, 1.0] * 10, "b": [1.0, 0.0] * 10, "target": [0, 1] * 10})
+    profile = PerceptionEngine().profile(df, target_column="target")
+    big_profile = profile.model_copy(update={"n_rows": 50_000})
+
+    dec = LLMDecisionResponse(
+        analysis_summary="Try KNN.",
+        recommended_action=ActionType.TRY_MODEL,
+        selected_model="knn",
+        objective="Evaluate KNN.",
+        reason="Untried model.",
+        expected_benefit="Higher score.",
+    )
+    res = ReasoningResult(
+        decision=dec, decision_source=DecisionSource.LLM_GEMINI, provider_name="test"
+    )
+    plan = PlanningEngine().build_plan(res, big_profile, iteration=1, n_splits=5)
+    v = SafetyValidator().validate(
+        plan, big_profile, ExperimentBudget(), 1, 6, 1.0, set(), True, 5
+    )
+    assert not v.approved
+    assert any("KNN" in r for r in v.rejection_reasons)
+
+
+def test_cv_subsampling_preserves_full_train_val_and_test() -> None:
+    rng = np.random.default_rng(0)
+    n = 500
+    df = pd.DataFrame(
+        {
+            "x1": rng.normal(0, 1, size=n),
+            "x2": rng.normal(0, 1, size=n),
+            "target": rng.integers(0, 2, size=n),
+        }
+    )
+    prep = prepare_dataset_splits(
+        df=df,
+        target_column="target",
+        task_type=TaskType.CLASSIFICATION,
+        numerical_features=["x1", "x2"],
+        categorical_features=[],
+        primary_metric_name="f1_macro",
+        test_size=0.20,
+        n_splits=3,
+        random_seed=42,
+        max_cv_rows=150,
+    )
+    assert prep.is_subsampled_for_cv is True
+    assert len(prep.X_train_val) == 150
+    assert prep.X_full_train_val is not None and len(prep.X_full_train_val) == 400
+    assert prep.vault.n_test_rows == 100
+
+
+def test_agent_explores_hist_gradient_boosting_and_beats_linear_on_nonlinear(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.default_rng(42)
+    n = 600
+    x1 = rng.uniform(-2, 2, size=n)
+    x2 = rng.uniform(-2, 2, size=n)
+    # Classic XOR non-linear boundary where logistic regression ~50% and HGB >> 85%
+    y = ((x1 * x2) > 0).astype(int)
+    df = pd.DataFrame({"x1": x1, "x2": x2, "target": y})
+
+    settings = load_settings().model_copy(
+        update={
+            "gemini_api_key": None,
+            "llm_provider": "fallback",
+            "data_dir": tmp_path,
+            "sqlite_db_path": tmp_path / "nl.db",
+        }
+    )
+    ctrl = AgentController(settings=settings, random_seed=42, persist_models=False)
+    summary = ctrl.run(
+        df=df,
+        target_column="target",
+        dataset_name="xor_nonlinear",
+        budget=ExperimentBudget(max_experiments=4, max_model_fits=40),
+        n_splits=3,
+    )
+    assert summary.best_model_name in {"hist_gradient_boosting", "random_forest", "decision_tree"}
+    assert (summary.best_cv_score or 0.0) > 0.85
+    assert summary.validation_improvement > 0.25
+

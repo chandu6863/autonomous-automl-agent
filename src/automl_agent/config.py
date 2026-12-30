@@ -32,7 +32,7 @@ class Settings(BaseModel):
     default_cv_folds: int = Field(default=5, ge=2, le=10)
     default_random_seed: int = Field(default=42)
     default_test_size: float = Field(default=0.20, gt=0.05, lt=0.5)
-    default_min_improvement_delta: float = Field(default=0.002, ge=0.0)
+    default_min_improvement_delta: float = Field(default=0.0005, ge=0.0)
 
     # Paths & security limits
     data_dir: Path = Field(default=PROJECT_ROOT / "data")

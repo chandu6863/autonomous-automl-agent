@@ -58,8 +58,8 @@ if not llm_ok:
 
 with st.container(border=True):
     c1, c2, c3, c4, c5 = st.columns([1, 1, 1, 1, 1])
-    max_exps = c1.number_input("Max experiments", min_value=2, max_value=30, value=6)
-    max_fits = c2.number_input("Max model fits", min_value=15, max_value=400, value=60, step=5)
+    max_exps = c1.number_input("Max experiments", min_value=2, max_value=30, value=8)
+    max_fits = c2.number_input("Max model fits", min_value=15, max_value=400, value=80, step=5)
     cv_folds = c3.number_input("CV folds", min_value=2, max_value=10, value=5)
     seed = c4.number_input("Random seed", min_value=0, max_value=99999, value=42)
     pace_s = c5.number_input("Step pause (s)", min_value=0.0, max_value=1.5, value=0.25, step=0.05, help="Optional delay between real phases for visual monitoring.")

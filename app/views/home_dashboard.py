@@ -5,6 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from app.components import (
+    get_gemini_logo_data_uri,
     render_metric_card,
     render_page_header,
     render_pipeline_bar,
@@ -24,7 +25,7 @@ render_page_header(
     "Autonomous tabular ML experimentation with deterministic safety validation and held-out test isolation.",
 )
 
-llm_ok, _ = get_provider_status_text()
+llm_ok, provider_label = get_provider_status_text()
 profile = st.session_state.get("dataset_profile")
 summary, _, _, _ = get_active_session_data()
 mem = get_memory()
@@ -32,11 +33,26 @@ all_sessions = mem.list_sessions(limit=25)
 
 c1, c2, c3, c4 = st.columns(4)
 with c1:
-    render_metric_card(
-        "Reasoning Provider",
-        "Gemini" if llm_ok else "Fallback",
-        "Live API" if llm_ok else "Deterministic rule policy",
-    )
+    if llm_ok:
+        g_uri = get_gemini_logo_data_uri()
+        icon_html = (
+            f'<img src="{g_uri}" alt="Gemini" title="{provider_label}" style="width:28px;height:28px;display:block;margin-top:2px;" />'
+            if g_uri
+            else "✦"
+        )
+        st.markdown(
+            f'<div class="metric-card" title="{provider_label}">'
+            f'<div class="metric-lbl">Reasoning Engine</div>'
+            f'<div class="metric-val" style="display:flex;align-items:center;gap:8px;">{icon_html}</div>'
+            f'<div class="metric-sub">Live API</div></div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        render_metric_card(
+            "Reasoning Engine",
+            "Fallback",
+            "Deterministic rule policy",
+        )
 with c2:
     render_metric_card(
         "Dataset",

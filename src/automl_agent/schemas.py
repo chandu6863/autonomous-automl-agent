@@ -393,9 +393,9 @@ class ExperimentBudget(BaseModel):
     max_experiments: int = Field(default=8, ge=1, le=50)
     max_model_fits: int = Field(default=80, ge=5, le=2000)
     max_wall_clock_seconds: float = Field(default=300.0, gt=0)
-    max_consecutive_rejections: int = Field(default=3, ge=1, le=20)
+    max_consecutive_rejections: int = Field(default=5, ge=1, le=20)
     max_consecutive_invalid_plans: int = Field(default=3, ge=1, le=10)
-    min_improvement_delta: float = Field(default=0.002, ge=0.0)
+    min_improvement_delta: float = Field(default=0.0005, ge=0.0)
 
 
 class DecisionAuditRecord(BaseModel):

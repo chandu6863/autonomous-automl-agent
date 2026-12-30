@@ -155,6 +155,9 @@ class PreparedDataset:
     primary_metric_name: str
     label_encoder: LabelEncoder | None = None
     n_splits: int = 5
+    X_full_train_val: pd.DataFrame | None = None
+    y_full_train_val: np.ndarray | None = None
+    is_subsampled_for_cv: bool = False
 
 
 def prepare_dataset_splits(
@@ -167,6 +170,7 @@ def prepare_dataset_splits(
     test_size: float = 0.20,
     n_splits: int = 5,
     random_seed: int = 42,
+    max_cv_rows: int | None = 20_000,
 ) -> PreparedDataset:
     """Drop null targets, encode classification labels, isolate test set, and create fixed CV folds."""
     clean_df = df.dropna(subset=[target_column]).copy()
@@ -205,6 +209,28 @@ def prepare_dataset_splits(
     )
     X_tv = X_tv.reset_index(drop=True)
     X_test = X_test.reset_index(drop=True)
+
+    # Keep full train+val for final refit, optionally subsample for fast CV exploration on large datasets
+    X_full_tv: pd.DataFrame | None = None
+    y_full_tv: np.ndarray | None = None
+    is_subsampled = False
+    if max_cv_rows is not None and len(X_tv) > max_cv_rows:
+        X_full_tv = X_tv
+        y_full_tv = y_tv
+        is_subsampled = True
+        strat_sub = None
+        if task_type == TaskType.CLASSIFICATION:
+            _, tv_c = np.unique(y_tv, return_counts=True)
+            if int(tv_c.min()) >= 2 and len(tv_c) < max_cv_rows:
+                strat_sub = y_tv
+        X_tv, _, y_tv, _ = train_test_split(
+            X_tv,
+            y_tv,
+            train_size=max_cv_rows,
+            random_state=random_seed,
+            stratify=strat_sub,
+        )
+        X_tv = X_tv.reset_index(drop=True)
 
     # Determine safe number of CV folds
     if task_type == TaskType.CLASSIFICATION:
@@ -246,4 +272,7 @@ def prepare_dataset_splits(
         primary_metric_name=primary_metric_name,
         label_encoder=label_encoder,
         n_splits=effective_splits,
+        X_full_train_val=X_full_tv,
+        y_full_train_val=y_full_tv,
+        is_subsampled_for_cv=is_subsampled,
     )

@@ -95,7 +95,7 @@ def build_reasoning_context(
     n_splits: int = 5,
 ) -> dict[str, Any]:
     """Assemble strictly privacy-minimized reasoning context."""
-    allowed_models = get_allowed_models(profile.task_type)
+    allowed_models = get_allowed_models(profile.task_type, n_rows=profile.n_rows)
     raw_context: dict[str, Any] = {
         "dataset_profile": profile.to_llm_summary(),
         "allowed_actions": [a.value for a in ActionType],
@@ -267,98 +267,18 @@ class DeterministicFallbackProvider:
         tried_models = {h["model_name"] for h in history}
         tried_actions = {(h["action"], h["model_name"], h["imbalance_strategy"], h["preprocessing"]) for h in history}
 
-        # 1. If latest observation strongly suggests overfitting, try simplifying that model once
-        if (
-            latest_obs is not None
-            and float(latest_obs.get("train_cv_gap", 0.0)) >= 0.10
-            and current_best is not None
-        ):
-            target_model = history[-1]["model_name"] if history else current_best["model_name"]
-            already_simplified = any(
-                h["action"] == ActionType.SIMPLIFY_MODEL.value
-                and h["model_name"] == target_model
-                for h in history
-            )
-            if not already_simplified and target_model in MODEL_REGISTRY:
-                simp = dict(MODEL_REGISTRY[target_model].simplified_params)
-                return LLMDecisionResponse(
-                    analysis_summary=(
-                        f"Deterministic heuristic observed a train-CV gap of "
-                        f"{latest_obs['train_cv_gap']:.3f} for {target_model}, "
-                        "suggesting possible overfitting."
-                    ),
-                    identified_weaknesses=["Possible overfitting (large train-CV gap)."],
-                    alternatives_considered=[
-                        f"SIMPLIFY_MODEL({target_model})",
-                        "TRY_MODEL(other family)",
-                    ],
-                    recommended_action=ActionType.SIMPLIFY_MODEL,
-                    selected_model=target_model,
-                    parameters=simp,
-                    preprocessing_strategy=PreprocessingStrategy(
-                        current_best["preprocessing"]
-                    ),
-                    imbalance_strategy=ImbalanceStrategy(
-                        current_best["imbalance_strategy"]
-                    ),
-                    objective=f"Test reduced complexity on {target_model} to improve generalization.",
-                    reason=(
-                        f"Train-CV gap ({latest_obs['train_cv_gap']:.3f}) exceeds 0.10 heuristic threshold."
-                    ),
-                    expected_benefit="Narrower train-CV gap and stronger cross-validation stability.",
-                    evidence_used=[
-                        f"train_cv_gap={latest_obs['train_cv_gap']:.4f}",
-                        f"model={target_model}",
-                    ],
-                    confidence=0.65,
-                )
-
-        # 2. If imbalanced classification and imbalance mitigation not yet attempted
-        if (
-            task_type == TaskType.CLASSIFICATION
-            and ds.get("is_imbalanced")
-            and current_best is not None
-            and not any(
-                h["imbalance_strategy"] != ImbalanceStrategy.NONE.value for h in history
-            )
-        ):
-            best_name = current_best["model_name"]
-            strategy = (
-                ImbalanceStrategy.CLASS_WEIGHT_BALANCED
-                if MODEL_REGISTRY[best_name].supports_class_weight
-                else ImbalanceStrategy.RANDOM_OVERSAMPLE
-            )
-            return LLMDecisionResponse(
-                analysis_summary=(
-                    f"Dataset exhibits class imbalance (ratio={ds.get('imbalance_ratio')}). "
-                    f"Current best ({best_name}) has not used imbalance mitigation."
-                ),
-                identified_weaknesses=["Class imbalance may reduce minority-class recall/F1."],
-                alternatives_considered=[
-                    f"HANDLE_IMBALANCE({best_name}, {strategy.value})",
-                    "TRY_MODEL(random_forest)",
-                ],
-                recommended_action=ActionType.HANDLE_IMBALANCE,
-                selected_model=best_name,
-                preprocessing_strategy=PreprocessingStrategy(
-                    current_best["preprocessing"]
-                ),
-                imbalance_strategy=strategy,
-                objective=f"Test {strategy.value} on {best_name} to improve macro-F1.",
-                reason="No imbalance-aware run has been executed on this imbalanced dataset.",
-                expected_benefit="Better minority-class performance and balanced F1.",
-                evidence_used=[
-                    f"imbalance_ratio={ds.get('imbalance_ratio')}",
-                    f"best_cv_score={current_best['cv_score']:.4f}",
-                ],
-                confidence=0.70,
-            )
-
-        # 3. Explore untried model families in sensible order
+        # 1. Explore untried model families FIRST (strong non-linear models lead)
         preferred_order = (
-            ["random_forest", "decision_tree", "knn", "logistic_regression"]
+            [
+                "hist_gradient_boosting",
+                "random_forest",
+                "decision_tree",
+                "knn",
+                "logistic_regression",
+            ]
             if task_type == TaskType.CLASSIFICATION
             else [
+                "hist_gradient_boosting_regressor",
                 "random_forest_regressor",
                 "ridge",
                 "lasso",
@@ -385,15 +305,102 @@ class DeterministicFallbackProvider:
                     selected_model=candidate,
                     preprocessing_strategy=preproc,
                     imbalance_strategy=ImbalanceStrategy.NONE,
-                    objective=f"Evaluate {candidate} baseline on fixed CV folds.",
+                    objective=f"Evaluate {candidate} on fixed CV folds.",
                     reason=f"Model '{candidate}' has not been tested yet.",
                     expected_benefit="Establish comparative CV evidence against incumbent best.",
                     evidence_used=[
                         f"tried_models={sorted(tried_models)}",
                         f"best_cv_score={current_best['cv_score']:.4f}" if current_best else "no_best_yet",
                     ],
-                    confidence=0.68,
+                    confidence=0.72,
                 )
+
+        # 2. If latest observation strongly suggests overfitting, try simplifying that model once
+        if (
+            latest_obs is not None
+            and float(latest_obs.get("train_cv_gap", 0.0)) >= 0.10
+            and current_best is not None
+        ):
+            target_model = history[-1]["model_name"] if history else current_best["model_name"]
+            already_simplified = any(
+                h["action"] == ActionType.SIMPLIFY_MODEL.value
+                and h["model_name"] == target_model
+                for h in history
+            )
+            if not already_simplified and target_model in MODEL_REGISTRY:
+                simp = dict(MODEL_REGISTRY[target_model].simplified_params)
+                return LLMDecisionResponse(
+                    analysis_summary=(
+                        f"Deterministic heuristic observed a train-CV gap of "
+                        f"{latest_obs['train_cv_gap']:.3f} for {target_model}, "
+                        "suggesting possible overfitting."
+                    ),
+                    identified_weaknesses=["Possible overfitting (large train-CV gap)."],
+                    alternatives_considered=[
+                        f"SIMPLIFY_MODEL({target_model})",
+                        "TUNE_MODEL(best)",
+                    ],
+                    recommended_action=ActionType.SIMPLIFY_MODEL,
+                    selected_model=target_model,
+                    parameters=simp,
+                    preprocessing_strategy=PreprocessingStrategy(
+                        current_best["preprocessing"]
+                    ),
+                    imbalance_strategy=ImbalanceStrategy(
+                        current_best["imbalance_strategy"]
+                    ),
+                    objective=f"Test reduced complexity on {target_model} to improve generalization.",
+                    reason=(
+                        f"Train-CV gap ({latest_obs['train_cv_gap']:.3f}) exceeds 0.10 heuristic threshold."
+                    ),
+                    expected_benefit="Narrower train-CV gap and stronger cross-validation stability.",
+                    evidence_used=[
+                        f"train_cv_gap={latest_obs['train_cv_gap']:.4f}",
+                        f"model={target_model}",
+                    ],
+                    confidence=0.65,
+                )
+
+        # 3. If imbalanced classification and imbalance mitigation not yet attempted
+        if (
+            task_type == TaskType.CLASSIFICATION
+            and ds.get("is_imbalanced")
+            and current_best is not None
+            and not any(
+                h["imbalance_strategy"] != ImbalanceStrategy.NONE.value for h in history
+            )
+        ):
+            best_name = current_best["model_name"]
+            strategy = (
+                ImbalanceStrategy.CLASS_WEIGHT_BALANCED
+                if MODEL_REGISTRY[best_name].supports_class_weight
+                else ImbalanceStrategy.RANDOM_OVERSAMPLE
+            )
+            return LLMDecisionResponse(
+                analysis_summary=(
+                    f"Dataset exhibits class imbalance (ratio={ds.get('imbalance_ratio')}). "
+                    f"Current best ({best_name}) has not used imbalance mitigation."
+                ),
+                identified_weaknesses=["Class imbalance may reduce minority-class recall/F1."],
+                alternatives_considered=[
+                    f"HANDLE_IMBALANCE({best_name}, {strategy.value})",
+                    "TUNE_MODEL(best)",
+                ],
+                recommended_action=ActionType.HANDLE_IMBALANCE,
+                selected_model=best_name,
+                preprocessing_strategy=PreprocessingStrategy(
+                    current_best["preprocessing"]
+                ),
+                imbalance_strategy=strategy,
+                objective=f"Test {strategy.value} on {best_name} to improve macro-F1.",
+                reason="No imbalance-aware run has been executed on this imbalanced dataset.",
+                expected_benefit="Better minority-class performance and balanced F1.",
+                evidence_used=[
+                    f"imbalance_ratio={ds.get('imbalance_ratio')}",
+                    f"best_cv_score={current_best['cv_score']:.4f}",
+                ],
+                confidence=0.70,
+            )
 
         # 4. If skewed/outlier numeric features exist and robust scaling hasn't been tested on best
         if (

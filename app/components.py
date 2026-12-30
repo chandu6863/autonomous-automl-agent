@@ -22,6 +22,7 @@ from automl_agent.schemas import (
 )
 
 LOGO_PATH = Path(__file__).resolve().parent / "assets" / "logo.png"
+GEMINI_LOGO_PATH = Path(__file__).resolve().parent / "assets" / "gemini_logo.png"
 
 PIPELINE_STAGES: list[tuple[str, str]] = [
     ("PERCEIVE", "Perceive"),
@@ -41,6 +42,12 @@ _STAGE_INDEX = {key: i for i, (key, _) in enumerate(PIPELINE_STAGES)}
 def get_logo_data_uri() -> str:
     if LOGO_PATH.exists():
         return "data:image/png;base64," + base64.b64encode(LOGO_PATH.read_bytes()).decode("ascii")
+    return ""
+
+
+def get_gemini_logo_data_uri() -> str:
+    if GEMINI_LOGO_PATH.exists():
+        return "data:image/png;base64," + base64.b64encode(GEMINI_LOGO_PATH.read_bytes()).decode("ascii")
     return ""
 
 
@@ -111,7 +118,14 @@ def render_pipeline_bar(active_phase: str, iteration: int = 0) -> None:
 def source_tag_html(source: DecisionSource | str, fallback_reason: str | None = None) -> str:
     val = source.value if isinstance(source, DecisionSource) else str(source)
     if val == DecisionSource.LLM_GEMINI.value:
-        return '<span class="tag tag-llm">Gemini LLM</span>'
+        g_uri = get_gemini_logo_data_uri()
+        if g_uri:
+            return (
+                '<span class="tag tag-llm" title="Powered by Google Gemini" '
+                'style="display:inline-flex;align-items:center;padding:2px 6px;vertical-align:middle;">'
+                f'<img src="{g_uri}" alt="Gemini" style="width:15px;height:15px;display:block;" /></span>'
+            )
+        return '<span class="tag tag-llm" title="Powered by Google Gemini">✦</span>'
     if val == DecisionSource.DETERMINISTIC_FALLBACK.value:
         nice = friendly_fallback_reason(fallback_reason)
         extra = f" ({html.escape(nice)})" if nice else ""
