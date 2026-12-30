@@ -9,6 +9,8 @@ import streamlit as st
 
 from app.components import (
     build_cv_progression_chart,
+    optuna_trials_to_dataframe,
+    param_changes_html,
     render_metric_card,
     render_note,
     render_page_header,
@@ -22,11 +24,14 @@ from app.explainer import (
     PREPROC_LABELS,
     format_score,
     friendly_action,
+    friendly_fallback_reason,
     friendly_model,
     friendly_phase,
+    is_error_fallback,
 )
 from app.ui_state import get_memory, get_provider_status_text, get_settings, init_app_state
 from automl_agent.controller import AgentController
+from automl_agent.reporting import compute_adaptation_log
 from automl_agent.schemas import ExperimentBudget, ExperimentResult
 from automl_agent.security import SecurityValidationError
 
@@ -166,6 +171,10 @@ if start_clicked:
                         f'<div style="font-size:0.83rem;color:#b91c1c;">{html.escape(" ; ".join(val.rejection_reasons))}</div></div>',
                         unsafe_allow_html=True,
                     )
+                    if plan.decision_source.value == "deterministic_fallback" and is_error_fallback(plan.fallback_reason):
+                        label = friendly_fallback_reason(plan.fallback_reason)
+                        with st.expander(f"#{plan.iteration} Fallback diagnostic: {label}"):
+                            st.code(plan.fallback_reason or "", language=None)
 
         elif event_type == "experiment":
             exp: ExperimentResult = payload["experiment"]
@@ -187,6 +196,19 @@ if start_clicked:
             reason = "Fixed baseline reference." if exp.iteration == 0 else (plan.reason if plan else "Evidence-based move.")
             title = f"#{exp.iteration} · Baseline · {friendly_model(exp.model_name)}" if exp.iteration == 0 else f"#{exp.iteration} · {friendly_action(exp.action)} · {friendly_model(exp.model_name)}"
 
+            diff_html = ""
+            if len(live_exps) > 1:
+                adapt_entries = compute_adaptation_log(live_exps)
+                if adapt_entries and adapt_entries[-1]["iteration"] == exp.iteration:
+                    adapt = adapt_entries[-1]
+                    pills = param_changes_html(
+                        adapt.get("parameter_changes") or [],
+                        after_rejected=bool(adapt.get("after_rejected")),
+                        triggered_after=adapt.get("triggered_after"),
+                    )
+                    if pills:
+                        diff_html = f'<div style="margin-top:8px;padding-top:8px;border-top:1px solid #f1f5f9;"><div class="log-k">Changes Applied</div>{pills}</div>'
+
             with feed_container.container():
                 st.markdown(
                     f"""
@@ -201,10 +223,18 @@ if start_clicked:
                         <div><div class="log-k">Pipeline</div>{html.escape(PREPROC_LABELS.get(exp.preprocessing_strategy.value, exp.preprocessing_strategy.value))} · {html.escape(IMBALANCE_LABELS.get(exp.imbalance_strategy.value, exp.imbalance_strategy.value))}</div>
                         <div><div class="log-k">Decision</div>{html.escape(obs.acceptance_reason)}</div>
                       </div>
+                      {diff_html}
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
+                if exp.optuna_trials_summary:
+                    with st.expander(f"#{exp.iteration} Optuna trials ({len(exp.optuna_trials_summary)})"):
+                        st.dataframe(optuna_trials_to_dataframe(exp.optuna_trials_summary), hide_index=True, width="stretch")
+                if exp.decision_source.value == "deterministic_fallback" and is_error_fallback(exp.fallback_reason):
+                    label = friendly_fallback_reason(exp.fallback_reason)
+                    with st.expander(f"#{exp.iteration} Fallback diagnostic: {label}"):
+                        st.code(exp.fallback_reason or "", language=None)
 
     budget = ExperimentBudget(
         max_experiments=int(max_exps),

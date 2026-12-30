@@ -150,6 +150,44 @@ def status_tag_html(status: ExperimentStatus | str | None) -> str:
     return f'<span class="tag tag-muted">{html.escape(val.title())}</span>'
 
 
+def param_changes_html(
+    changes: list[str],
+    after_rejected: bool = False,
+    triggered_after: str | None = None,
+) -> str:
+    """Render compact flat diff pills showing exact before->after adaptations."""
+    if not changes and not after_rejected:
+        return ""
+    pills: list[str] = []
+    if after_rejected and triggered_after:
+        pills.append(f'<span class="tag tag-fallback">{html.escape(triggered_after)}</span>')
+    for c in changes:
+        pills.append(f'<span class="tag tag-system mono">{html.escape(c)}</span>')
+    return f'<div class="ev-row">{"".join(pills)}</div>'
+
+
+def optuna_trials_to_dataframe(trials: list[dict]):
+    """Format recorded Optuna trials into a display-ready DataFrame."""
+    import pandas as pd
+
+    rows = []
+    for t in trials:
+        params = t.get("params") or {}
+        p_str = ", ".join(
+            f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}"
+            for k, v in sorted(params.items())
+        )
+        rows.append(
+            {
+                "Trial": t.get("trial"),
+                "CV Score": round(float(t.get("cv_score", 0.0)), 4),
+                "Hyperparameters": p_str or "default",
+                "Selected": "BEST" if t.get("is_best") else "",
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def build_cv_progression_chart(
     experiments: list[ExperimentResult],
     title: str = "Cross-Validation vs. Training Score",

@@ -201,7 +201,140 @@ def generate_markdown_report(
             lines.append(f"- **Iter {o.iteration}:** {hyp_text}")
         lines.append("")
 
+    adapt_log = compute_adaptation_log(experiments)
+    if adapt_log:
+        lines.extend(
+            [
+                "## 7. Fine-Tuning & Post-Rejection Adaptation Log",
+                "",
+                "| Iter | Triggered After | Action | Model | Exact Parameter / Strategy Changes | Optuna Trials | CV Score | Delta vs Ref | Outcome |",
+                "| :---: | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: |",
+            ]
+        )
+        for row in adapt_log:
+            changes_str = "; ".join(row["parameter_changes"]) if row["parameter_changes"] else "New model family defaults"
+            opt_txt = str(row["optuna_trials"]) if row["optuna_trials"] else "-"
+            lines.append(
+                f"| {row['iteration']} | {row['triggered_after']} | `{row['action']}` | "
+                f"`{row['model_name']}` | {changes_str} | {opt_txt} | "
+                f"{row['cv_score']:.4f} | {row['delta_vs_ref']:+.4f} | **{row['status'].upper()}** |"
+            )
+        lines.append("")
+
+        optuna_exps = [e for e in experiments if e.optuna_trials_summary]
+        if optuna_exps:
+            lines.extend(["### Optuna Hyperparameter Search Trials", ""])
+            for e in optuna_exps:
+                lines.append(f"**Iteration {e.iteration} — `{e.model_name}` ({len(e.optuna_trials_summary or [])} trials)**")
+                lines.append("")
+                lines.append("| Trial | CV Score | Hyperparameters | Selected |")
+                lines.append("| :---: | :---: | :--- | :---: |")
+                for t in e.optuna_trials_summary or []:
+                    p_str = ", ".join(f"`{k}={v:.4g}`" if isinstance(v, float) else f"`{k}={v}`" for k, v in (t.get("params") or {}).items())
+                    mark = "**BEST**" if t.get("is_best") else ""
+                    lines.append(f"| {t['trial']} | {t['cv_score']:.4f} | {p_str} | {mark} |")
+                lines.append("")
+
     return "\n".join(lines)
+
+
+def _fmt_val(v: Any) -> str:
+    if isinstance(v, float):
+        return f"{v:.4g}"
+    return str(v)
+
+
+def compute_adaptation_log(experiments: list[ExperimentResult]) -> list[dict[str, Any]]:
+    """Compute exact before->after parameter and strategy diffs for every iteration after baseline."""
+    if len(experiments) <= 1:
+        return []
+
+    ordered = sorted(experiments, key=lambda e: e.iteration)
+    records: list[dict[str, Any]] = []
+    last_by_model: dict[str, ExperimentResult] = {ordered[0].model_name: ordered[0]}
+    incumbent_best: ExperimentResult = ordered[0]
+
+    for idx in range(1, len(ordered)):
+        prev_exp = ordered[idx - 1]
+        cur = ordered[idx]
+        ref_exp = last_by_model.get(cur.model_name, incumbent_best)
+
+        changes: list[str] = []
+        if cur.model_name == ref_exp.model_name:
+            all_keys = sorted(set(ref_exp.hyperparameters.keys()) | set(cur.hyperparameters.keys()))
+            for k in all_keys:
+                old_v = ref_exp.hyperparameters.get(k)
+                new_v = cur.hyperparameters.get(k)
+                if old_v != new_v:
+                    changes.append(f"{k}: {_fmt_val(old_v)} -> {_fmt_val(new_v)}")
+            if ref_exp.preprocessing_strategy != cur.preprocessing_strategy:
+                changes.append(
+                    f"preprocessing: {ref_exp.preprocessing_strategy.value} -> {cur.preprocessing_strategy.value}"
+                )
+            if ref_exp.imbalance_strategy != cur.imbalance_strategy:
+                changes.append(
+                    f"imbalance: {ref_exp.imbalance_strategy.value} -> {cur.imbalance_strategy.value}"
+                )
+        else:
+            changes.append(f"model: {ref_exp.model_name} -> {cur.model_name}")
+            if cur.preprocessing_strategy != ref_exp.preprocessing_strategy:
+                changes.append(
+                    f"preprocessing: {ref_exp.preprocessing_strategy.value} -> {cur.preprocessing_strategy.value}"
+                )
+            if cur.imbalance_strategy != ref_exp.imbalance_strategy:
+                changes.append(
+                    f"imbalance: {ref_exp.imbalance_strategy.value} -> {cur.imbalance_strategy.value}"
+                )
+            if cur.hyperparameters:
+                params_str = ", ".join(
+                    f"{k}={_fmt_val(v)}" for k, v in sorted(cur.hyperparameters.items())
+                )
+                changes.append(f"params: {params_str}")
+
+        records.append(
+            {
+                "iteration": cur.iteration,
+                "triggered_after": f"After {prev_exp.status.value.upper()} #{prev_exp.iteration} ({prev_exp.model_name})",
+                "after_rejected": prev_exp.status.value == "rejected",
+                "action": cur.action.value,
+                "model_name": cur.model_name,
+                "compared_against": f"#{ref_exp.iteration} ({ref_exp.model_name})",
+                "parameter_changes": changes,
+                "optuna_trials": len(cur.optuna_trials_summary) if cur.optuna_trials_summary else 0,
+                "cv_score": cur.cv_score,
+                "delta_vs_ref": cur.cv_score - ref_exp.cv_score,
+                "delta_vs_best": cur.cv_score - incumbent_best.cv_score,
+                "decision_source": cur.decision_source.value,
+                "status": cur.status.value,
+            }
+        )
+
+        last_by_model[cur.model_name] = cur
+        if cur.status.value == "accepted":
+            incumbent_best = cur
+
+    return records
+
+
+def adaptation_log_to_dataframe(experiments: list[ExperimentResult]) -> pd.DataFrame:
+    rows = []
+    for r in compute_adaptation_log(experiments):
+        rows.append(
+            {
+                "Iteration": r["iteration"],
+                "Triggered After": r["triggered_after"],
+                "Action": r["action"],
+                "Model": r["model_name"],
+                "Changes (Before -> After)": "; ".join(r["parameter_changes"]) or "-",
+                "Optuna Trials": r["optuna_trials"] if r["optuna_trials"] else None,
+                "CV Score": round(r["cv_score"], 4),
+                "Delta vs Ref": round(r["delta_vs_ref"], 4),
+                "Delta vs Best": round(r["delta_vs_best"], 4),
+                "Source": r["decision_source"],
+                "Outcome": r["status"].upper(),
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 def generate_json_export(
@@ -217,5 +350,6 @@ def generate_json_export(
         "experiments": [e.model_dump() for e in experiments],
         "decisions": [d.model_dump() for d in decisions],
         "observations": [o.model_dump() for o in observations],
+        "adaptation_log": compute_adaptation_log(experiments),
     }
     return json.dumps(payload, indent=2, default=str)

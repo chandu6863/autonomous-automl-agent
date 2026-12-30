@@ -151,9 +151,23 @@ def _tool_tune_hyperparameters_optuna(
         random_seed=random_seed,
         fit_full_model=True,
     )
+    best_trial_num = study.best_trial.number
+    trials_summary: list[dict[str, Any]] = []
+    for t in study.trials:
+        if t.state == optuna.trial.TrialState.COMPLETE and t.value is not None:
+            trials_summary.append(
+                {
+                    "trial": int(t.number) + 1,
+                    "cv_score": round(float(t.value), 6),
+                    "params": dict(t.user_attrs.get("resolved_params", {})),
+                    "is_best": t.number == best_trial_num,
+                }
+            )
+
     # Report exact cumulative fits (all tuning trial folds + 1 final refit on best)
     final_metrics["n_model_fits"] = total_fits + 1
     final_metrics["execution_time_seconds"] = round(time.perf_counter() - t0, 6)
+    final_metrics["optuna_trials_summary"] = trials_summary
     return final_metrics, best_params, fitted_model
 
 

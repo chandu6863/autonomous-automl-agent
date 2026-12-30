@@ -7,6 +7,7 @@ import streamlit as st
 from app.components import render_page_header
 from app.ui_state import get_active_session_data, get_memory, init_app_state
 from automl_agent.reporting import (
+    adaptation_log_to_dataframe,
     decisions_to_dataframe,
     experiments_to_dataframe,
     generate_json_export,
@@ -30,11 +31,12 @@ else:
     md_report = generate_markdown_report(summary, profile, experiments, decisions, observations)
     json_export = generate_json_export(summary, profile, experiments, decisions, observations)
 
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4, c5 = st.columns(5)
     c1.download_button("Report (.md)", data=md_report, file_name=f"{summary.session_id}_report.md", mime="text/markdown", use_container_width=True)
     c2.download_button("Audit (.json)", data=json_export, file_name=f"{summary.session_id}_export.json", mime="application/json", use_container_width=True)
     c3.download_button("Experiments (.csv)", data=experiments_to_dataframe(experiments).to_csv(index=False), file_name=f"{summary.session_id}_experiments.csv", mime="text/csv", use_container_width=True)
     c4.download_button("Decisions (.csv)", data=decisions_to_dataframe(decisions).to_csv(index=False), file_name=f"{summary.session_id}_decisions.csv", mime="text/csv", use_container_width=True)
+    c5.download_button("Adaptations (.csv)", data=adaptation_log_to_dataframe(experiments).to_csv(index=False), file_name=f"{summary.session_id}_adaptation_log.csv", mime="text/csv", use_container_width=True)
 
     st.write("")
     with st.expander("Preview Markdown report", expanded=True):

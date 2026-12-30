@@ -177,9 +177,32 @@ def friendly_fallback_reason(reason: str | None) -> str:
         return "unreadable AI reply"
     if "schema_validation" in low:
         return "invalid AI format"
+    if "429" in low or "resource_exhausted" in low or "quota" in low or "rate limit" in low:
+        return "rate limit / quota (429)"
+    if "404" in low or "not_found" in low:
+        return "model not found (404)"
+    if "401" in low or "403" in low or "api_key_invalid" in low or "permission_denied" in low:
+        return "invalid API key (401/403)"
+    if "timeout" in low or "timed out" in low:
+        return "API timeout"
+    if "connection" in low or "getaddrinfo" in low or "name or service not known" in low:
+        return "network offline"
+    if "503" in low or "unavailable" in low or "overloaded" in low:
+        return "service busy (503)"
     if "api_error" in low:
-        return "AI API unreachable"
+        return "API error (see details)"
     return reason.replace("_", " ")[:40]
+
+
+def is_error_fallback(reason: str | None) -> bool:
+    """Return True when fallback occurred due to an API, network, or parsing error."""
+    if not reason:
+        return False
+    low = reason.lower()
+    return not (
+        low.startswith("llm_provider_set_to_fallback")
+        or low.startswith("missing_api_key")
+    )
 
 
 def format_score(score: float | None, task_type: TaskType | str = TaskType.CLASSIFICATION) -> str:

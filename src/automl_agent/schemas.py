@@ -330,6 +330,7 @@ class ExperimentResult(BaseModel):
     fallback_reason: str | None = None
     llm_latency_seconds: float = 0.0
     status: ExperimentStatus = ExperimentStatus.REJECTED
+    optuna_trials_summary: list[dict[str, Any]] | None = None
     model_artifact_path: str | None = None
     created_at: str = Field(default_factory=utc_now_iso)
 
