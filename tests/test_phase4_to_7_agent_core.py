@@ -62,6 +62,12 @@ def test_state_budget_stopping(wine_df: pd.DataFrame) -> None:
         budget=ExperimentBudget(max_experiments=3, max_model_fits=20),
     )
     assert state.check_stopping_condition() is None
+    assert state.budget.max_consecutive_rejections == 15
+    state.consecutive_rejections = 14
+    assert state.check_stopping_condition() is None
+    state.consecutive_rejections = 15
+    assert "Early stop: 15 consecutive" in (state.check_stopping_condition() or "")
+    state.consecutive_rejections = 0
     state.n_experiments_run = 3
     assert "Experiment budget" in (state.check_stopping_condition() or "")
 

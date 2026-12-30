@@ -213,7 +213,7 @@ def _run_proposed_agent(
             max_experiments=max_experiments,
             max_model_fits=fit_budget,
             max_wall_clock_seconds=wall_clock_budget,
-            max_consecutive_rejections=5,
+            max_consecutive_rejections=15,
             min_improvement_delta=0.001,
         )
         summary = ctrl.run(
