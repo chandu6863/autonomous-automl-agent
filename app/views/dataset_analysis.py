@@ -46,24 +46,34 @@ with t_upload:
         help=f"Configured limit: app={int(settings.max_upload_mb)} MB, Streamlit server={server_limit} MB.",
     )
     if uploaded is not None:
-        try:
-            validate_csv_upload(
-                None,
-                uploaded.name,
-                max_upload_mb=settings.max_upload_mb,
-                size_bytes=uploaded.size,
-            )
-            uploaded.seek(0)
-            df_u = pd.read_csv(uploaded)
-            st.session_state["active_df"] = df_u
-            st.session_state["dataset_name"] = uploaded.name.rsplit(".", 1)[0]
-            st.session_state["dataset_profile"] = None
+        upload_sig = (uploaded.name, int(uploaded.size))
+        if upload_sig != st.session_state.get("uploaded_file_sig"):
+            try:
+                validate_csv_upload(
+                    None,
+                    uploaded.name,
+                    max_upload_mb=settings.max_upload_mb,
+                    size_bytes=uploaded.size,
+                )
+                with st.spinner(f"Reading {uploaded.name} ({uploaded.size / (1024 * 1024):.1f} MB)..."):
+                    uploaded.seek(0)
+                    df_u = pd.read_csv(uploaded, low_memory=False)
+                st.session_state["active_df"] = df_u
+                st.session_state["dataset_name"] = uploaded.name.rsplit(".", 1)[0]
+                st.session_state["target_column"] = None
+                st.session_state["dataset_profile"] = None
+                st.session_state["uploaded_file_sig"] = upload_sig
+                st.session_state.pop("target_suggestions_cache", None)
+                size_mb = uploaded.size / (1024 * 1024)
+                st.success(f"Loaded {uploaded.name} ({size_mb:.2f} MB · {df_u.shape[0]:,} rows × {df_u.shape[1]} columns).")
+            except SecurityValidationError as exc:
+                st.error(str(exc))
+            except Exception as exc:
+                st.error(f"Failed to parse CSV: {exc}")
+        elif st.session_state.get("active_df") is not None:
+            df_cached = st.session_state["active_df"]
             size_mb = uploaded.size / (1024 * 1024)
-            st.success(f"Loaded {uploaded.name} ({size_mb:.2f} MB · {df_u.shape[0]:,} rows × {df_u.shape[1]} columns).")
-        except SecurityValidationError as exc:
-            st.error(str(exc))
-        except Exception as exc:
-            st.error(f"Failed to parse CSV: {exc}")
+            st.caption(f"Loaded: {uploaded.name} ({size_mb:.2f} MB · {df_cached.shape[0]:,} rows × {df_cached.shape[1]} columns)")
 
 with t_sample:
     c1, c2 = st.columns(2)
@@ -80,7 +90,9 @@ with t_sample:
                     dataset_name="breast_cancer_wisconsin",
                     target_column="target",
                     dataset_profile=prof,
+                    uploaded_file_sig=None,
                 )
+                st.session_state.pop("target_suggestions_cache", None)
                 get_memory().save_dataset_profile(prof)
                 st.rerun()
     with c2:
@@ -96,7 +108,9 @@ with t_sample:
                     dataset_name="wine_classification",
                     target_column="target",
                     dataset_profile=prof,
+                    uploaded_file_sig=None,
                 )
+                st.session_state.pop("target_suggestions_cache", None)
                 get_memory().save_dataset_profile(prof)
                 st.rerun()
 
@@ -106,7 +120,14 @@ if df is None:
 
 st.write("")
 with st.container(border=True):
-    suggestions = suggest_target_columns(df)
+    ds_sig = (st.session_state.get("dataset_name"), df.shape)
+    cached_sug = st.session_state.get("target_suggestions_cache")
+    if cached_sug is None or cached_sug[0] != ds_sig:
+        suggestions = suggest_target_columns(df)
+        st.session_state["target_suggestions_cache"] = (ds_sig, suggestions)
+    else:
+        suggestions = cached_sug[1]
+
     col_t1, col_t2, col_t3, col_t4 = st.columns([2, 1.2, 1.2, 1])
     default_target = st.session_state.get("target_column")
     if default_target in df.columns:
@@ -123,16 +144,17 @@ with st.container(border=True):
 
 if profile_btn:
     try:
-        prof = PerceptionEngine().profile(
-            df=df,
-            target_column=target_col,
-            dataset_name=st.session_state.get("dataset_name") or "uploaded_dataset",
-            task_override=None if override_label == "Auto" else TaskType(override_label),
-            primary_metric=None if metric_choice == "Auto" else metric_choice,
-        )
-        st.session_state["target_column"] = target_col
-        st.session_state["dataset_profile"] = prof
-        get_memory().save_dataset_profile(prof)
+        with st.spinner(f"Profiling {df.shape[0]:,} rows × {df.shape[1]} columns..."):
+            prof = PerceptionEngine().profile(
+                df=df,
+                target_column=target_col,
+                dataset_name=st.session_state.get("dataset_name") or "uploaded_dataset",
+                task_override=None if override_label == "Auto" else TaskType(override_label),
+                primary_metric=None if metric_choice == "Auto" else metric_choice,
+            )
+            st.session_state["target_column"] = target_col
+            st.session_state["dataset_profile"] = prof
+            get_memory().save_dataset_profile(prof)
     except SecurityValidationError as exc:
         st.session_state["dataset_profile"] = None
         st.error(str(exc))
@@ -181,7 +203,10 @@ with c_left:
         fig_cls.update_layout(template="plotly_white", height=320, paper_bgcolor="rgba(0,0,0,0)", margin=dict(l=30, r=16, t=46, b=28))
         st.plotly_chart(fig_cls, width="stretch")
     else:
-        fig_hist = px.histogram(df, x=profile.target_column, title="Target Distribution", color_discrete_sequence=["#0f766e"])
+        plot_df = df[[profile.target_column]].dropna()
+        if len(plot_df) > 10_000:
+            plot_df = plot_df.sample(n=10_000, random_state=42)
+        fig_hist = px.histogram(plot_df, x=profile.target_column, title="Target Distribution", color_discrete_sequence=["#0f766e"])
         fig_hist.update_layout(template="plotly_white", height=320, paper_bgcolor="rgba(0,0,0,0)", margin=dict(l=30, r=16, t=46, b=28))
         st.plotly_chart(fig_hist, width="stretch")
 

@@ -130,31 +130,48 @@ class PerceptionEngine:
         feature_profiles: list[FeatureProfile] = []
         leakage_indicators: list[LeakageIndicator] = []
 
-        # Encode target numerically only internally for correlation leakage scan
+        # Sample deterministically for expensive stats on large datasets (>25k rows)
+        # while keeping n_rows, n_cols, missing counts, and target counts exact.
+        sample_limit = 25_000
+        if n_rows > sample_limit:
+            sample_df = df.sample(n=sample_limit, random_state=42)
+            sample_scale = n_rows / sample_limit
+        else:
+            sample_df = df
+            sample_scale = 1.0
+        sample_n = len(sample_df)
+
+        # Encode target numerically only internally for correlation leakage scan (on sample)
+        y_sample = sample_df[target_column]
         y_numeric_for_leakage: pd.Series | None = None
-        if pd.api.types.is_numeric_dtype(y) or pd.api.types.is_bool_dtype(y):
-            y_numeric_for_leakage = y.astype(float)
-        elif task_type == TaskType.CLASSIFICATION and y.dropna().nunique() == 2:
-            codes, _ = pd.factorize(y)
+        if pd.api.types.is_numeric_dtype(y_sample) or pd.api.types.is_bool_dtype(y_sample):
+            y_numeric_for_leakage = y_sample.astype(float)
+        elif task_type == TaskType.CLASSIFICATION and y_sample.dropna().nunique() == 2:
+            codes, _ = pd.factorize(y_sample)
             y_numeric_for_leakage = pd.Series(
-                np.where(y.isna(), np.nan, codes.astype(float)), index=y.index
+                np.where(y_sample.isna(), np.nan, codes.astype(float)), index=y_sample.index
             )
 
         target_lower = target_column.lower()
 
         for col in feature_cols:
             s = df[col]
+            s_sample = sample_df[col]
             kind = _classify_feature_kind(s)
             missing_count = int(s.isna().sum())
             missing_rate = float(missing_count / max(n_rows, 1))
-            n_unique = int(s.nunique(dropna=True))
-            cardinality_ratio = float(n_unique / max(n_rows - missing_count, 1))
-            is_constant = n_unique <= 1
+            sample_non_null = s_sample.dropna()
+            n_unique_sample = int(sample_non_null.nunique())
+            cardinality_ratio = float(n_unique_sample / max(len(sample_non_null), 1))
+            is_constant = n_unique_sample <= 1 and (
+                n_rows <= sample_limit or int(s.nunique(dropna=True)) <= 1
+            )
 
             col_lower = col.lower()
             is_id_like = bool(
-                n_rows >= 20
-                and n_unique == (n_rows - missing_count)
+                sample_n >= 20
+                and len(sample_non_null) > 0
+                and n_unique_sample == len(sample_non_null)
                 and (
                     "id" in col_lower.split("_")
                     or col_lower in {"id", "uuid", "guid", "index", "unnamed: 0"}
@@ -168,7 +185,7 @@ class PerceptionEngine:
                 kind=kind,  # type: ignore[arg-type]
                 missing_count=missing_count,
                 missing_rate=round(missing_rate, 6),
-                n_unique=n_unique,
+                n_unique=n_unique_sample,
                 cardinality_ratio=round(cardinality_ratio, 6),
                 is_constant=is_constant,
                 is_id_like=is_id_like,
@@ -176,7 +193,7 @@ class PerceptionEngine:
 
             if kind in {"numerical", "boolean"}:
                 numerical_features.append(col)
-                clean = s.astype(float).dropna()
+                clean = s_sample.astype(float).dropna()
                 if not clean.empty:
                     fp.mean = float(clean.mean())
                     fp.std = float(clean.std(ddof=1)) if len(clean) > 1 else 0.0
@@ -186,29 +203,25 @@ class PerceptionEngine:
                     fp.skewness = float(clean.skew()) if len(clean) > 2 else 0.0
                     fp.outlier_rate_iqr = round(_compute_outlier_rate_iqr(clean), 6)
 
-                    # Leakage scan: very high correlation with target
-                    if y_numeric_for_leakage is not None and fp.std > 0:
-                        pair = pd.concat(
-                            [s.astype(float), y_numeric_for_leakage], axis=1
-                        ).dropna()
-                        if len(pair) >= 5 and pair.iloc[:, 1].std() > 0:
-                            corr = float(pair.iloc[:, 0].corr(pair.iloc[:, 1]))
-                            if np.isfinite(corr) and abs(corr) >= self.high_corr_leakage_threshold:
-                                leakage_indicators.append(
-                                    LeakageIndicator(
-                                        feature_name=col,
-                                        indicator_type="high_target_correlation",
-                                        severity="high" if abs(corr) >= 0.99 else "medium",
-                                        score=round(abs(corr), 4),
-                                        description=(
-                                            f"Feature '{col}' has |correlation|={abs(corr):.3f} "
-                                            "with target (possible leakage or proxy feature)."
-                                        ),
-                                    )
+                    # Leakage scan: direct Series.corr avoids DataFrame concat copies
+                    if y_numeric_for_leakage is not None and fp.std > 0 and len(clean) >= 5:
+                        corr = float(clean.corr(y_numeric_for_leakage))
+                        if np.isfinite(corr) and abs(corr) >= self.high_corr_leakage_threshold:
+                            leakage_indicators.append(
+                                LeakageIndicator(
+                                    feature_name=col,
+                                    indicator_type="high_target_correlation",
+                                    severity="high" if abs(corr) >= 0.99 else "medium",
+                                    score=round(abs(corr), 4),
+                                    description=(
+                                        f"Feature '{col}' has |correlation|={abs(corr):.3f} "
+                                        "with target (possible leakage or proxy feature)."
+                                    ),
                                 )
+                            )
             elif kind == "categorical":
                 categorical_features.append(col)
-                if n_unique > self.high_cardinality_threshold:
+                if n_unique_sample > self.high_cardinality_threshold:
                     high_cardinality_features.append(col)
 
             if is_constant:
@@ -231,7 +244,7 @@ class PerceptionEngine:
                         score=round(cardinality_ratio, 4),
                         description=(
                             f"Feature '{col}' appears identifier-like "
-                            f"({n_unique} unique values across {n_rows} rows)."
+                            f"({n_unique_sample:,} unique values in {len(sample_non_null):,} sampled rows)."
                         ),
                     )
                 )
@@ -258,8 +271,9 @@ class PerceptionEngine:
 
         missing_total_cells = int(df.isna().sum().sum())
         missing_rate_overall = float(missing_total_cells / max(n_rows * n_cols, 1))
-        duplicate_row_count = int(df.duplicated().sum())
-        duplicate_row_rate = float(duplicate_row_count / max(n_rows, 1))
+        sample_dup_count = int(sample_df.duplicated().sum())
+        duplicate_row_rate = float(sample_dup_count / max(sample_n, 1))
+        duplicate_row_count = int(round(sample_dup_count * sample_scale))
 
         if duplicate_row_count > 0:
             leakage_indicators.append(
@@ -269,7 +283,7 @@ class PerceptionEngine:
                     severity="medium" if duplicate_row_rate > 0.05 else "low",
                     score=round(duplicate_row_rate, 4),
                     description=(
-                        f"Dataset contains {duplicate_row_count} duplicate rows "
+                        f"Dataset contains ~{duplicate_row_count:,} duplicate rows "
                         f"({duplicate_row_rate*100:.2f}%), which can inflate CV scores "
                         "if duplicates cross train/validation folds."
                     ),
@@ -339,7 +353,9 @@ class PerceptionEngine:
         else:
             size_category = "large"
 
-        estimated_memory_mb = float(df.memory_usage(deep=True).sum() / (1024 * 1024))
+        estimated_memory_mb = float(
+            sample_df.memory_usage(deep=True).sum() * sample_scale / (1024 * 1024)
+        )
         dataset_id = compute_dataset_id(df, target_column, dataset_name)
 
         return DatasetProfile(

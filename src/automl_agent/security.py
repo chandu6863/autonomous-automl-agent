@@ -128,10 +128,11 @@ def validate_dataframe_loaded(df: pd.DataFrame, target_column: str) -> None:
 
 def suggest_target_columns(df: pd.DataFrame, max_items: int = 8) -> dict[str, list[str]]:
     """Suggest likely classification and regression target columns for user guidance."""
+    sample_df = df.sample(n=10_000, random_state=42) if len(df) > 10_000 else df
     cls_candidates: list[str] = []
     reg_candidates: list[str] = []
-    for col in df.columns:
-        s = df[col].dropna()
+    for col in sample_df.columns:
+        s = sample_df[col].dropna()
         n_uniq = int(s.nunique())
         if 2 <= n_uniq <= 20:
             cls_candidates.append(str(col))
