@@ -238,11 +238,33 @@ def build_cv_progression_chart(
     return fig
 
 
+def _align_matrix_labels(
+    matrix: list[list[int]], labels: list[str]
+) -> tuple[list[list[int]], list[str]]:
+    """Ensure confusion matrix dimensions match label length (guards legacy saved sessions)."""
+    n_rows = len(matrix)
+    n_cols = len(matrix[0]) if n_rows > 0 else 0
+    n = min(n_rows, n_cols)
+    if n == 0:
+        return [], []
+    aligned_matrix = [row[:n] for row in matrix[:n]]
+    if len(labels) == n:
+        aligned_labels = [str(l) for l in labels]
+    elif len(labels) > n:
+        aligned_labels = [str(l) for l in labels[:n]]
+    else:
+        aligned_labels = [str(l) for l in labels] + [
+            f"class_{i}" for i in range(len(labels), n)
+        ]
+    return aligned_matrix, aligned_labels
+
+
 def build_confusion_matrix_chart(matrix: list[list[int]], labels: list[str]) -> go.Figure:
+    aligned_matrix, aligned_labels = _align_matrix_labels(matrix, labels)
     fig = px.imshow(
-        matrix,
-        x=[f"Pred: {l}" for l in labels],
-        y=[f"True: {l}" for l in labels],
+        aligned_matrix,
+        x=[f"Pred: {l}" for l in aligned_labels],
+        y=[f"True: {l}" for l in aligned_labels],
         text_auto=True,
         color_continuous_scale=[[0.0, "#f8fafc"], [0.5, "#14b8a6"], [1.0, "#0f172a"]],
         labels=dict(color="Count"),
@@ -501,6 +523,7 @@ def build_classification_metrics_chart(final_eval) -> go.Figure:
 
 def build_per_class_metrics_chart(matrix: list[list[int]], labels: list[str]) -> go.Figure:
     """Per-class Precision, Recall, and F1 derived from the confusion matrix."""
+    matrix, labels = _align_matrix_labels(matrix, labels)
     n = len(labels)
     prec_list, rec_list, f1_list = [], [], []
     for i in range(n):

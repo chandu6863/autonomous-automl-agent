@@ -92,3 +92,37 @@ def test_regression_baseline(regression_df: pd.DataFrame) -> None:
     assert exp.model_name == "linear_regression"
     assert exp.r2 is not None and exp.r2 > 0.9
     assert exp.rmse is not None and exp.mae is not None
+
+
+def test_confusion_matrix_matches_labels_when_rare_class_missing() -> None:
+    import numpy as np
+
+    # Rare class "rare_z" has only 1 sample, so test split omits it!
+    df = pd.DataFrame(
+        {
+            "x1": np.linspace(0, 10, 41),
+            "x2": np.sin(np.linspace(0, 10, 41)),
+            "target": ["a"] * 20 + ["b"] * 20 + ["rare_z"],
+        }
+    )
+    prepared = prepare_dataset_splits(
+        df=df,
+        target_column="target",
+        task_type=TaskType.CLASSIFICATION,
+        numerical_features=["x1", "x2"],
+        categorical_features=[],
+        primary_metric_name="f1_macro",
+        test_size=0.25,
+        n_splits=3,
+        random_seed=42,
+    )
+    exp, model = run_baseline_experiment(prepared, session_id="s_rare", random_seed=42)
+    assert exp.confusion_matrix is not None and exp.class_labels is not None
+    assert len(exp.confusion_matrix) == len(exp.class_labels) == 3
+
+    prepared.vault.unlock_for_final_evaluation()
+    ft = prepared.vault.evaluate_once(model, exp.model_name, exp.experiment_id)
+    assert ft.confusion_matrix is not None and ft.class_labels is not None
+    assert len(ft.confusion_matrix) == len(ft.class_labels) == 3
+    assert all(len(row) == 3 for row in ft.confusion_matrix)
+

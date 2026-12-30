@@ -168,12 +168,15 @@ def evaluate_model_cv(
         metrics["f1_weighted"] = float(
             f1_score(y_tv, oof_preds, average="weighted", zero_division=0)
         )
-        metrics["confusion_matrix"] = confusion_matrix(y_tv, oof_preds).tolist()
-        metrics["class_labels"] = (
-            [str(c) for c in prepared.label_encoder.classes_]
-            if prepared.label_encoder is not None
-            else [str(c) for c in sorted(np.unique(y_tv))]
-        )
+        if prepared.label_encoder is not None:
+            label_ids = list(range(len(prepared.label_encoder.classes_)))
+            metrics["class_labels"] = [str(c) for c in prepared.label_encoder.classes_]
+        else:
+            label_ids = sorted(np.unique(np.concatenate([y_tv, oof_preds])).tolist())
+            metrics["class_labels"] = [str(c) for c in label_ids]
+        metrics["confusion_matrix"] = confusion_matrix(
+            y_tv, oof_preds, labels=label_ids
+        ).tolist()
     else:
         mae = float(mean_absolute_error(y_tv, oof_preds))
         mse = float(mean_squared_error(y_tv, oof_preds))

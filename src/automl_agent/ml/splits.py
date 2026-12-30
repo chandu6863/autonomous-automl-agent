@@ -101,12 +101,13 @@ class TestSetVault:
                 precision_score(y_true, y_pred, average="macro", zero_division=0)
             )
             rec = float(recall_score(y_true, y_pred, average="macro", zero_division=0))
-            cm = confusion_matrix(y_true, y_pred).tolist()
-            labels = (
-                [str(c) for c in self._label_encoder.classes_]
-                if self._label_encoder is not None
-                else [str(c) for c in sorted(np.unique(y_true))]
-            )
+            if self._label_encoder is not None:
+                label_ids = list(range(len(self._label_encoder.classes_)))
+                labels = [str(c) for c in self._label_encoder.classes_]
+            else:
+                label_ids = sorted(np.unique(np.concatenate([y_true, y_pred])).tolist())
+                labels = [str(c) for c in label_ids]
+            cm = confusion_matrix(y_true, y_pred, labels=label_ids).tolist()
             primary_score = (
                 f1_w if self.primary_metric_name == "f1_weighted" else f1_mac
             )
