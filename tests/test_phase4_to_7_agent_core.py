@@ -261,7 +261,7 @@ def test_gemini_provider_avoids_additional_properties_schema(
         remaining_fits=40,
         remaining_seconds=60.0,
     )
-    provider = GeminiProvider(api_key="test-key", model_name="gemini-2.5-flash")
+    provider = GeminiProvider(api_key="test-key", model_name="gemini-3.5-flash-lite")
     decision, latency, _ = provider.decide(context)
 
     assert decision.recommended_action == ActionType.TRY_MODEL

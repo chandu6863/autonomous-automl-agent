@@ -21,7 +21,7 @@ class Settings(BaseModel):
 
     # LLM configuration (never hardcoded; read from environment)
     gemini_api_key: str | None = Field(default=None)
-    gemini_model: str = Field(default="gemini-2.5-flash")
+    gemini_model: str = Field(default="gemini-3.5-flash-lite")
     llm_provider: Literal["gemini", "fallback"] = Field(default="gemini")
     llm_timeout_seconds: float = Field(default=30.0, gt=0)
 
@@ -76,7 +76,7 @@ def load_settings() -> Settings:
 
     return Settings(
         gemini_api_key=api_key,
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
         llm_provider=provider,
         llm_timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "30")),
         default_max_experiments=int(os.getenv("DEFAULT_MAX_EXPERIMENTS", "8")),
