@@ -206,3 +206,67 @@ def test_validator_enforces_all_safety_rules(
     v_budget = validator.validate(plan_ok, cls_profile, budget, 1, 49, 1.0, set(), True, 5)
     assert v_budget.approved is False
     _ = PreprocessingStrategy.STANDARD
+
+
+def test_gemini_provider_avoids_additional_properties_schema(
+    monkeypatch: pytest.MonkeyPatch,
+    wine_df: pd.DataFrame,
+) -> None:
+    import types as pytypes
+    from automl_agent.reasoning import GeminiProvider, build_reasoning_context
+
+    captured: dict[str, Any] = {}
+
+    class _FakeModels:
+        def generate_content(self, model: str, contents: str, config: Any) -> Any:
+            captured["model"] = model
+            captured["config"] = config
+            return pytypes.SimpleNamespace(
+                text=json.dumps(
+                    {
+                        "analysis_summary": "Wine dataset has 3 balanced classes.",
+                        "identified_weaknesses": ["No baseline yet"],
+                        "alternatives_considered": ["logistic_regression", "random_forest"],
+                        "recommended_action": "TRY_MODEL",
+                        "selected_model": "random_forest",
+                        "parameters": {"n_estimators": 80, "max_depth": 6},
+                        "preprocessing_strategy": "standard",
+                        "imbalance_strategy": "none",
+                        "n_optuna_trials": None,
+                        "objective": "Evaluate Random Forest baseline.",
+                        "reason": "Strong ensemble baseline for tabular data.",
+                        "expected_benefit": "High macro-F1.",
+                        "evidence_used": ["n_classes=3"],
+                        "confidence": 0.85,
+                    }
+                )
+            )
+
+    class _FakeClient:
+        def __init__(self, api_key: str) -> None:
+            captured["api_key"] = api_key
+            self.models = _FakeModels()
+
+    import google.genai as genai_mod
+
+    monkeypatch.setattr(genai_mod, "Client", _FakeClient)
+
+    profile = PerceptionEngine().profile(wine_df, target_column="target", dataset_name="wine")
+    context = build_reasoning_context(
+        profile=profile,
+        history=[],
+        latest_observation=None,
+        best_experiment=None,
+        remaining_experiments=5,
+        remaining_fits=40,
+        remaining_seconds=60.0,
+    )
+    provider = GeminiProvider(api_key="test-key", model_name="gemini-2.5-flash")
+    decision, latency, _ = provider.decide(context)
+
+    assert decision.recommended_action == ActionType.TRY_MODEL
+    assert decision.selected_model == "random_forest"
+    assert latency >= 0.0
+    assert captured["config"].response_mime_type == "application/json"
+    assert captured["config"].response_schema is None
+

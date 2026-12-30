@@ -195,14 +195,19 @@ class GeminiProvider(LLMProvider):
         client = genai.Client(api_key=self._api_key)
         prompt = (
             "Analyse the following dataset metadata and experiment history, then choose "
-            "the next single best experiment action as strict JSON:\n\n"
+            "the next single best experiment action.\n"
+            "Respond with ONLY a raw JSON object matching `required_json_schema` "
+            "(no markdown fences, use null where optional fields do not apply, "
+            "and return `parameters` as a JSON object like `{}`):\n\n"
             + json.dumps(context, indent=2)
         )
 
+        # Omit response_schema because LLMDecisionResponse.parameters is dict[str, Any],
+        # which emits `additionalProperties` unsupported by Gemini Developer API mode.
+        # Strict validation is enforced locally by parse_llm_json() + SafetyValidator.
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
-            response_schema=LLMDecisionResponse,
             temperature=0.2,
         )
 
